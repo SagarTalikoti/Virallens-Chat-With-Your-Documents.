@@ -1,0 +1,79 @@
+import { config as loadDotenv } from "dotenv";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { z } from "zod";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, "../../../..");
+
+loadDotenv({ path: path.join(repoRoot, ".env") });
+
+const EnvSchema = z
+  .object({
+    NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+    LOG_LEVEL: z
+      .enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
+      .default("info"),
+    API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+    CORS_ORIGIN: z.string().url().default("http://localhost:3000"),
+
+    DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
+    PG_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
+
+    SESSION_SECRET: z.string().min(16, "SESSION_SECRET must be at least 16 characters"),
+    SESSION_COOKIE_NAME: z.string().min(1).default("virallens_session"),
+    SESSION_TTL_HOURS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(24 * 90)
+      .default(168),
+
+    STORAGE_PROVIDER: z.enum(["s3"]).default("s3"),
+    STORAGE_ENDPOINT: z.string().url().default("http://localhost:9000"),
+    STORAGE_REGION: z.string().min(1).default("auto"),
+    STORAGE_BUCKET: z.string().min(1).default("virallens-private"),
+    STORAGE_ACCESS_KEY_ID: z.string().min(1).default("minioadmin"),
+    STORAGE_SECRET_ACCESS_KEY: z.string().min(1).default("minioadmin_dev_password"),
+    STORAGE_FORCE_PATH_STYLE: z
+      .enum(["true", "false"])
+      .default("true")
+      .transform((val) => val === "true"),
+    SIGNED_URL_TTL_SECONDS: z.coerce.number().int().min(30).max(3600).default(300),
+
+    MAX_UPLOAD_MB: z.coerce.number().int().min(1).max(100).default(25),
+    MAX_PDF_PAGES: z.coerce.number().int().min(1).max(2000).default(300),
+    WORKER_POLL_INTERVAL_MS: z.coerce.number().int().min(250).max(60000).default(2000),
+    WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(2),
+
+    AI_PROVIDER: z.enum(["openai", "gemini", "anthropic"]).default("openai"),
+    EMBEDDING_PROVIDER: z.enum(["openai", "gemini"]).default("openai"),
+    EMBEDDING_MODEL: z.string().min(1).default("text-embedding-3-small"),
+    EMBEDDING_DIMENSIONS: z.coerce.number().int().min(128).max(4096).default(1536),
+    LLM_MODEL: z.string().min(1).default("gpt-4.1-mini"),
+    OPENAI_API_KEY: z.string().optional(),
+    GEMINI_API_KEY: z.string().optional(),
+    ANTHROPIC_API_KEY: z.string().optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.NODE_ENV === "production" && data.SESSION_SECRET.length < 32) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["SESSION_SECRET"],
+        message: "SESSION_SECRET must be at least 32 characters in production",
+      });
+    }
+  });
+
+export type AppEnv = z.infer<typeof EnvSchema>;
+
+export function parseEnv(rawEnv: Record<string, string | undefined> = process.env): AppEnv {
+  const result = EnvSchema.safeParse(rawEnv);
+  if (!result.success) {
+    const formatted = result.error.issues
+      .map((issue) => `${issue.path.join(".") || "env"}: ${issue.message}`)
+      .join("; ");
+    throw new Error(`Invalid environment configuration: ${formatted}`);
+  }
+  return result.data;
+}

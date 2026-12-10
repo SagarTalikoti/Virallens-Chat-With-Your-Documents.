@@ -1,0 +1,8 @@
+node_modules
+.next
+dist
+coverage
+.git
+.agents
+pnpm-lock.yaml
+next-env.d.ts

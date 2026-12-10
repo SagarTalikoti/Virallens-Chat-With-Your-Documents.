@@ -1,0 +1,26 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-page: #ffffff;
+  --bg-secondary: #f7f8fa;
+  --text-primary: #172033;
+  --text-secondary: #667085;
+  --border-subtle: #e5e7eb;
+  --accent-primary: #315eca;
+  --accent-hover: #254daa;
+  --status-success: #15803d;
+  --status-warning: #b45309;
+  --status-error: #dc2626;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-page);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}

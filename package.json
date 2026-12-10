@@ -1,0 +1,34 @@
+{
+  "name": "virallens-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ViralLens — Grounded Document Intelligence & Chat with Your Documents",
+  "packageManager": "pnpm@12.23.0",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "concurrently -n web,api -c blue,green \"pnpm --filter @virallens/web dev\" \"pnpm --filter @virallens/api dev\"",
+    "dev:web": "pnpm --filter @virallens/web dev",
+    "dev:api": "pnpm --filter @virallens/api dev",
+    "dev:worker": "pnpm --filter @virallens/api dev:worker",
+    "build": "pnpm --filter @virallens/shared build && pnpm --filter @virallens/api build && pnpm --filter @virallens/web build",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "lint": "pnpm -r --if-present lint",
+    "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,md,css,yml,yaml}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,mjs,json,md,css,yml,yaml}\"",
+    "test": "pnpm -r --if-present test",
+    "infra:up": "docker compose up -d",
+    "infra:down": "docker compose down"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.21.0",
+    "concurrently": "^9.1.2",
+    "eslint": "^9.21.0",
+    "eslint-config-prettier": "^10.0.1",
+    "prettier": "^3.5.3",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.26.0"
+  }
+}
