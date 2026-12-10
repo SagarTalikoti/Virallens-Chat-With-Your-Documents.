@@ -8,12 +8,14 @@ import {
   DANGEROUS_EXTENSIONS,
   FORMAT_CATEGORIES,
   FORMAT_CATEGORY_LABELS,
+  PROCESSING_STAGES,
   PROCESSING_STAGE_LABELS,
   type DeletionJobSummary,
   type DocumentListItem,
   type DocumentUnitsResponse,
   type DocumentVersionSummary,
   type FormatCategory,
+  type ProcessingStage,
 } from "@virallens/shared";
 import {
   AlertCircle,
@@ -105,11 +107,21 @@ export function DocumentWorkspace({
   const [deletionJobs, setDeletionJobs] = useState<DeletionJobSummary[]>(initialDeletionJobs);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState<FormatCategory | "">("");
+  const [stageFilter, setStageFilter] = useState<ProcessingStage | "">("");
   const [loadingList, setLoadingList] = useState(false);
 
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadQueue, setUploadQueue] = useState<
+    Array<{
+      id: string;
+      filename: string;
+      status: "queued" | "uploading" | "uploaded" | "error";
+      progress: number;
+      message: string | null;
+    }>
+  >([]);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
 
@@ -138,7 +150,19 @@ export function DocumentWorkspace({
     documents.some((d) => isStageInFlight(d.latestVersion.processingStage)) ||
     deletionJobs.some((j) => j.status === "pending" || j.status === "processing");
 
-  async function refreshList(nextSearch: string, nextCategory: FormatCategory | "", quiet = false) {
+  async function refreshList(
+    opts: {
+      search?: string;
+      category?: FormatCategory | "";
+      stage?: ProcessingStage | "";
+      quiet?: boolean;
+    } = {}
+  ) {
+    const nextSearch = opts.search ?? search;
+    const nextCategory = opts.category ?? category;
+    const nextStage = opts.stage ?? stageFilter;
+    const quiet = opts.quiet ?? false;
+
     if (!quiet) {
       setLoadingList(true);
     }
@@ -147,6 +171,7 @@ export function DocumentWorkspace({
         listDocuments({
           search: nextSearch.trim() || undefined,
           category: nextCategory || undefined,
+          stage: nextStage || undefined,
         }),
         listDeletionJobs(),
       ]);
@@ -164,9 +189,23 @@ export function DocumentWorkspace({
   }
 
   useEffect(() => {
+    let cancelled = false;
+    void Promise.all([listDocuments(), listDeletionJobs()])
+      .then(([docsRes, delRes]) => {
+        if (cancelled) return;
+        setDocuments(docsRes.documents);
+        setDeletionJobs(delRes.jobs);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!hasPendingWork) return;
     const timer = setInterval(() => {
-      void refreshList(search, category, true);
+      void refreshList({ quiet: true });
       if (expandedHistoryDocId) {
         void getDocumentVersions(expandedHistoryDocId)
           .then((res) => {
@@ -179,7 +218,7 @@ export function DocumentWorkspace({
       }
     }, 2500);
     return () => clearInterval(timer);
-  }, [hasPendingWork, search, category, expandedHistoryDocId]);
+  }, [hasPendingWork, search, category, stageFilter, expandedHistoryDocId]);
 
   function validateClientFile(file: File): string | null {
     if (file.size <= 0) {
@@ -201,31 +240,111 @@ export function DocumentWorkspace({
     return null;
   }
 
-  async function handleFileUpload(file: File) {
+  async function handleFilesUpload(files: File[]) {
+    if (files.length === 0) return;
     setUploadError(null);
     setUploadSuccess(null);
-
-    const clientError = validateClientFile(file);
-    if (clientError) {
-      setUploadError(clientError);
-      return;
-    }
-
     setUploading(true);
     setUploadProgress(0);
+
+    const queueItems: Array<{
+      id: string;
+      file: File;
+      filename: string;
+      status: "queued" | "uploading" | "uploaded" | "error";
+      progress: number;
+      message: string | null;
+    }> = files.map((file, idx) => ({
+      id: `${Date.now()}-${idx}-${file.name}`,
+      file,
+      filename: file.name,
+      status: "queued",
+      progress: 0,
+      message: null,
+    }));
+
+    setUploadQueue(
+      queueItems.map(({ id, filename, status, progress, message }) => ({
+        id,
+        filename,
+        status,
+        progress,
+        message,
+      }))
+    );
+
+    let successCount = 0;
+    let firstError: string | null = null;
+    let lastSuccessName = "";
+    let lastDetectedFormat = "";
+
     try {
-      const res = await uploadDocumentWithProgress(file, {
-        onProgress: (pct) => setUploadProgress(pct),
-      });
-      setUploadSuccess(
-        `Uploaded "${res.document.originalFilename}" (${res.document.latestVersion.detectedFormat.toUpperCase()}) into private storage. Extraction & indexing queued.`
-      );
-      await refreshList(search, category);
-    } catch (err) {
-      if (err instanceof ApiRequestError) {
-        setUploadError(err.message);
-      } else {
-        setUploadError("Upload failed. Please try again.");
+      for (const item of queueItems) {
+        const clientError = validateClientFile(item.file);
+        if (clientError) {
+          firstError = firstError ?? clientError;
+          setUploadQueue((prev) =>
+            prev.map((q) =>
+              q.id === item.id ? { ...q, status: "error", message: clientError } : q
+            )
+          );
+          continue;
+        }
+
+        setUploadQueue((prev) =>
+          prev.map((q) => (q.id === item.id ? { ...q, status: "uploading", progress: 0 } : q))
+        );
+
+        try {
+          const res = await uploadDocumentWithProgress(item.file, {
+            onProgress: (pct) => {
+              setUploadProgress(pct);
+              setUploadQueue((prev) =>
+                prev.map((q) => (q.id === item.id ? { ...q, progress: pct } : q))
+              );
+            },
+          });
+          successCount += 1;
+          lastSuccessName = res.document.originalFilename;
+          lastDetectedFormat = res.document.latestVersion.detectedFormat.toUpperCase();
+          setUploadQueue((prev) =>
+            prev.map((q) =>
+              q.id === item.id
+                ? {
+                    ...q,
+                    status: "uploaded",
+                    progress: 100,
+                    message: `${lastDetectedFormat} stored — extraction & indexing queued.`,
+                  }
+                : q
+            )
+          );
+        } catch (err) {
+          const errMsg =
+            err instanceof ApiRequestError ? err.message : "Upload failed. Please try again.";
+          firstError = firstError ?? errMsg;
+          setUploadQueue((prev) =>
+            prev.map((q) => (q.id === item.id ? { ...q, status: "error", message: errMsg } : q))
+          );
+        }
+      }
+
+      if (firstError) {
+        setUploadError(firstError);
+      }
+
+      if (successCount === 1) {
+        setUploadSuccess(
+          `Uploaded "${lastSuccessName}" (${lastDetectedFormat}) into private storage. Extraction & indexing queued.`
+        );
+      } else if (successCount > 1) {
+        setUploadSuccess(
+          `Uploaded ${successCount} files into private storage. Extraction & indexing queued for each file.`
+        );
+      }
+
+      if (successCount > 0) {
+        await refreshList();
       }
     } finally {
       setUploading(false);
@@ -254,7 +373,7 @@ export function DocumentWorkspace({
       setUploadSuccess(
         `Queued replacement v${res.version.versionNumber} for "${doc.title}". Existing active version remains searchable until v${res.version.versionNumber} finishes indexing.`
       );
-      await refreshList(search, category);
+      await refreshList();
       if (expandedHistoryDocId === doc.id) {
         const hist = await getDocumentVersions(doc.id);
         setVersionHistoryMap((prev) => ({ ...prev, [doc.id]: hist.versions }));
@@ -277,9 +396,9 @@ export function DocumentWorkspace({
   function onDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
     setDragging(false);
-    const file = event.dataTransfer.files[0];
-    if (file) {
-      void handleFileUpload(file);
+    const files = Array.from(event.dataTransfer.files);
+    if (files.length > 0) {
+      void handleFilesUpload(files);
     }
   }
 
@@ -292,7 +411,7 @@ export function DocumentWorkspace({
       } else {
         await retryDocumentExtraction(docId);
       }
-      await refreshList(search, category);
+      await refreshList();
       if (expandedHistoryDocId === docId) {
         const hist = await getDocumentVersions(docId);
         setVersionHistoryMap((prev) => ({ ...prev, [docId]: hist.versions }));
@@ -342,7 +461,7 @@ export function DocumentWorkspace({
         setInspectedDoc(null);
       }
       setUploadSuccess(res.message);
-      await refreshList(search, category);
+      await refreshList();
     } catch (err) {
       if (err instanceof ApiRequestError) {
         setUploadError(err.message);
@@ -359,7 +478,7 @@ export function DocumentWorkspace({
     setRetryingDeletionId(jobId);
     try {
       await retryDeletionJob(jobId);
-      await refreshList(search, category);
+      await refreshList();
     } catch (err) {
       if (err instanceof ApiRequestError) {
         setUploadError(err.message);
@@ -429,13 +548,14 @@ export function DocumentWorkspace({
           <input
             ref={fileInputRef}
             type="file"
+            multiple
             accept={ALLOWED_ACCEPT_ATTRIBUTE}
             disabled={uploading}
             aria-label="Choose a file to upload"
             onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) {
-                void handleFileUpload(file);
+              const files = Array.from(e.target.files ?? []);
+              if (files.length > 0) {
+                void handleFilesUpload(files);
               }
             }}
             className="sr-only"
@@ -476,10 +596,45 @@ export function DocumentWorkspace({
               className="mt-4 inline-flex items-center gap-2 rounded-md bg-brand-primary px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
             >
               <Upload className="h-4 w-4" aria-hidden="true" />
-              <span>Select file</span>
+              <span>Select file(s)</span>
             </button>
           )}
         </div>
+
+        {uploadQueue.length > 1 ||
+        uploadQueue.some((q) => q.status === "uploading" || q.status === "queued") ? (
+          <ul
+            aria-label="Upload progress queue"
+            data-testid="upload-queue"
+            className="divide-y divide-line-subtle rounded-md border border-line-subtle bg-surface-page text-xs"
+          >
+            {uploadQueue.map((item) => (
+              <li key={item.id} className="flex items-center justify-between gap-3 px-3 py-2">
+                <div className="min-w-0">
+                  <p className="truncate font-medium text-ink-primary">{item.filename}</p>
+                  {item.message ? (
+                    <p
+                      className={
+                        item.status === "error" ? "text-status-error" : "text-ink-secondary"
+                      }
+                    >
+                      {item.message}
+                    </p>
+                  ) : null}
+                </div>
+                <span className="shrink-0 tabular-nums text-ink-secondary">
+                  {item.status === "uploading"
+                    ? `${item.progress}%`
+                    : item.status === "uploaded"
+                      ? "Stored"
+                      : item.status === "error"
+                        ? "Failed"
+                        : "Queued"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
 
         {uploadError ? (
           <div
@@ -521,11 +676,11 @@ export function DocumentWorkspace({
                 onChange={(e) => {
                   const val = e.target.value;
                   setSearch(val);
-                  void refreshList(val, category);
+                  void refreshList({ search: val });
                 }}
                 placeholder="Search files..."
                 aria-label="Search uploaded documents"
-                className="w-full rounded-md border border-line-subtle bg-surface-page py-1.5 pl-9 pr-3 text-sm text-ink-primary placeholder:text-ink-secondary/70 focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/20 sm:w-56"
+                className="w-full rounded-md border border-line-subtle bg-surface-page py-1.5 pl-9 pr-3 text-sm text-ink-primary placeholder:text-ink-secondary/70 focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/20 sm:w-52"
               />
             </div>
 
@@ -534,7 +689,7 @@ export function DocumentWorkspace({
               onChange={(e) => {
                 const val = e.target.value as FormatCategory | "";
                 setCategory(val);
-                void refreshList(search, val);
+                void refreshList({ category: val });
               }}
               aria-label="Filter by format category"
               className="rounded-md border border-line-subtle bg-surface-page px-3 py-1.5 text-sm text-ink-primary focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/20"
@@ -543,6 +698,24 @@ export function DocumentWorkspace({
               {FORMAT_CATEGORIES.map((cat) => (
                 <option key={cat} value={cat}>
                   {FORMAT_CATEGORY_LABELS[cat]}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={stageFilter}
+              onChange={(e) => {
+                const val = e.target.value as ProcessingStage | "";
+                setStageFilter(val);
+                void refreshList({ stage: val });
+              }}
+              aria-label="Filter by processing stage"
+              className="rounded-md border border-line-subtle bg-surface-page px-3 py-1.5 text-sm text-ink-primary focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/20"
+            >
+              <option value="">All statuses</option>
+              {PROCESSING_STAGES.map((stage) => (
+                <option key={stage} value={stage}>
+                  {PROCESSING_STAGE_LABELS[stage]}
                 </option>
               ))}
             </select>

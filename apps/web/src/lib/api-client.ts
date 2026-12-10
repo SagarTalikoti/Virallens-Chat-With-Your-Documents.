@@ -146,6 +146,27 @@ export async function logoutUser(): Promise<void> {
   }
 }
 
+export async function logoutAllSessions(): Promise<number> {
+  const res = await fetch(`${API_BASE_URL}/auth/logout-all`, {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "X-Requested-With": "ViralLens",
+    },
+  });
+
+  if (!res.ok && res.status !== 401) {
+    throw await parseErrorResponse(res);
+  }
+
+  if (res.ok) {
+    const json: unknown = await res.json();
+    const parsed = LogoutResponseSchema.parse(json);
+    return parsed.revokedCount ?? 0;
+  }
+  return 0;
+}
+
 export async function listDocuments(query: DocumentListQuery = {}): Promise<DocumentListResponse> {
   const params = new URLSearchParams();
   if (query.search) params.set("search", query.search);

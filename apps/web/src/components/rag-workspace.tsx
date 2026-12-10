@@ -16,11 +16,14 @@ import {
   CheckCircle2,
   Download,
   FileText,
+  Filter,
   Loader2,
   MessageSquare,
   Plus,
   Send,
   ShieldAlert,
+  ShieldCheck,
+  X,
 } from "lucide-react";
 import {
   ApiRequestError,
@@ -31,6 +34,7 @@ import {
   getDocumentPreview,
   getVerifiedCitationDetail,
   listConversations,
+  listDocuments,
 } from "@/lib/api-client";
 import { NonPdfViewer } from "./viewers/non-pdf-viewer";
 import { PdfViewer } from "./viewers/pdf-viewer";
@@ -48,10 +52,13 @@ interface UiCitationTarget {
   versionId: string;
   versionNumber: number;
   documentTitle: string;
+  detectedFormat?: string;
   pageNumber: number;
   sourceLocation: SourceLocation;
   sourceLabel: string;
   excerpt: string;
+  chunkContent?: string;
+  score?: number | null;
   isActiveVersion: boolean;
   isDeletedDocument: boolean;
   versionStatusNote: string | null;
@@ -98,7 +105,8 @@ export function RagWorkspace({
   initialDocumentId,
   initialConversationId,
 }: RagWorkspaceProps) {
-  const readyDocs = initialDocuments.filter(
+  const [documents, setDocuments] = useState<DocumentListItem[]>(initialDocuments);
+  const readyDocs = documents.filter(
     (d) =>
       d.activeVersion?.processingStage === "ready" ||
       d.latestVersion.processingStage === "ready" ||
@@ -110,11 +118,35 @@ export function RagWorkspace({
       ? initialDocumentId
       : (readyDocs[0]?.id ?? initialDocuments[0]?.id ?? "")
   );
-  const [scopeMode, setScopeMode] = useState<"selected" | "all">(
+  const [scopeMode, setScopeMode] = useState<"selected" | "multi" | "all">(
     initialDocumentId ? "selected" : "all"
   );
+  const [multiDocIds, setMultiDocIds] = useState<string[]>(() =>
+    initialDocumentId ? [initialDocumentId] : []
+  );
+  const [showScopeFilter, setShowScopeFilter] = useState(false);
 
   const [conversations, setConversations] = useState<ConversationSummary[]>(initialConversations);
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([listDocuments(), listConversations()])
+      .then(([docsRes, convRes]) => {
+        if (cancelled) return;
+        setDocuments(docsRes.documents);
+        setConversations(convRes.conversations);
+        const firstReady =
+          docsRes.documents.find((d) => d.activeVersion?.processingStage === "ready") ??
+          docsRes.documents[0];
+        if (firstReady) {
+          setSelectedDocId((prev) => prev || firstReady.id);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(
     initialConversationId ?? null
   );
@@ -131,7 +163,7 @@ export function RagWorkspace({
   const [asking, setAsking] = useState<boolean>(false);
   const [chatError, setChatError] = useState<string | null>(null);
 
-  const [mobileTab, setMobileTab] = useState<"chat" | "viewer">("chat");
+  const [mobileTab, setMobileTab] = useState<"chat" | "viewer" | "evidence">("chat");
 
   // Load selected document preview on initial render or document switch
   useEffect(() => {
@@ -139,7 +171,6 @@ export function RagWorkspace({
       setPreview(null);
       return;
     }
-    // Skip re-fetching if activeCitation already loaded exact version for this document
     if (activeCitation && activeCitation.documentId === selectedDocId) {
       return;
     }
@@ -180,10 +211,18 @@ export function RagWorkspace({
       const detail = await getConversationDetail(conversationId);
       setActiveConversationId(detail.conversation.id);
       setMessages(detail.messages);
-      const firstDoc = detail.conversation.selectedDocumentIds[0] ?? detail.conversation.documentId;
-      if (firstDoc) {
-        setSelectedDocId(firstDoc);
-        setScopeMode("selected");
+      const selectedList = detail.conversation.selectedDocumentIds;
+      if (selectedList.length > 1) {
+        setScopeMode("multi");
+        setMultiDocIds(selectedList);
+        setSelectedDocId(selectedList[0]!);
+      } else {
+        const firstDoc = selectedList[0] ?? detail.conversation.documentId;
+        if (firstDoc) {
+          setSelectedDocId(firstDoc);
+          setScopeMode("selected");
+          setMultiDocIds([firstDoc]);
+        }
       }
       setActiveCitation(null);
     } catch (err) {
@@ -212,10 +251,13 @@ export function RagWorkspace({
           versionId: verified.versionId,
           versionNumber: verified.versionNumber,
           documentTitle: verified.documentTitle,
+          detectedFormat: verified.detectedFormat,
           pageNumber: verified.pageNumber,
           sourceLocation: verified.sourceLocation,
           sourceLabel: verified.sourceLabel,
           excerpt: verified.excerpt,
+          chunkContent: verified.chunkContent,
+          score: verified.score,
           isActiveVersion: verified.isActiveVersion,
           isDeletedDocument: verified.isDeletedDocument,
           versionStatusNote: verified.versionStatusNote,
@@ -231,6 +273,7 @@ export function RagWorkspace({
           sourceLocation: cite.sourceLocation,
           sourceLabel: cite.sourceLabel,
           excerpt: cite.excerpt,
+          score: cite.score,
           isActiveVersion: true,
           isDeletedDocument: false,
           versionStatusNote: null,
@@ -246,7 +289,6 @@ export function RagWorkspace({
         return;
       }
 
-      // Always request the EXACT versionId referenced by the citation
       const docPreview = await getDocumentPreview(target.documentId, target.versionId);
       setPreview(docPreview);
     } catch (err) {
@@ -258,6 +300,33 @@ export function RagWorkspace({
     }
   }
 
+  function resolveScopedDocumentIds(): string[] | undefined {
+    if (scopeMode === "all") return undefined;
+    if (scopeMode === "multi") {
+      return multiDocIds.length > 0 ? multiDocIds : undefined;
+    }
+    return selectedDocId ? [selectedDocId] : undefined;
+  }
+
+  function getScopeSummaryLabel(): string {
+    if (scopeMode === "all") {
+      return `All ready active documents (${readyDocs.length})`;
+    }
+    if (scopeMode === "multi") {
+      if (multiDocIds.length === 0) return `All ready active documents (${readyDocs.length})`;
+      const names = multiDocIds
+        .map((id) => documents.find((d) => d.id === id)?.title ?? "Document")
+        .slice(0, 3);
+      return multiDocIds.length > 3
+        ? `${names.join(", ")} +${multiDocIds.length - 3} more`
+        : names.join(", ");
+    }
+    const found = documents.find((d) => d.id === selectedDocId);
+    if (!found) return `All ready active documents (${readyDocs.length})`;
+    const activeVer = found.activeVersion ?? found.latestVersion;
+    return `${found.title} (Active v${activeVer.versionNumber})`;
+  }
+
   async function submitQuestion() {
     const trimmed = question.trim();
     if (trimmed.length < 2 || asking) return;
@@ -265,7 +334,7 @@ export function RagWorkspace({
     setAsking(true);
     setChatError(null);
     try {
-      const documentIds = scopeMode === "selected" && selectedDocId ? [selectedDocId] : undefined;
+      const documentIds = resolveScopedDocumentIds();
       const res = await askRagQuestion({
         question: trimmed,
         documentIds,
@@ -275,14 +344,12 @@ export function RagWorkspace({
       setQuestion("");
       setActiveConversationId(res.conversationId);
 
-      // Refresh full persisted conversation so both user + assistant messages & citationIds match DB
       const detail = await getConversationDetail(res.conversationId);
       setMessages(detail.messages);
 
       const convList = await listConversations();
       setConversations(convList.conversations);
 
-      // Auto-focus first verified citation if user isn't pinning a specific older citation
       const firstCite = res.citations[0];
       if (firstCite) {
         await handleCitationClick(firstCite);
@@ -310,6 +377,13 @@ export function RagWorkspace({
     }
   }
 
+  function toggleMultiDoc(docId: string) {
+    setScopeMode("multi");
+    setMultiDocIds((prev) =>
+      prev.includes(docId) ? prev.filter((id) => id !== docId) : [...prev, docId]
+    );
+  }
+
   const effectiveTargetPage =
     activeCitation && preview && activeCitation.documentId === preview.documentId
       ? activeCitation.pageNumber
@@ -323,124 +397,206 @@ export function RagWorkspace({
       ? activeCitation.excerpt
       : null;
 
+  const hasEvidenceDrawer = Boolean(activeCitation);
+
   return (
-    <div className="flex min-h-[calc(100vh-4.25rem)] w-full max-w-full flex-col overflow-x-hidden bg-surface-page lg:h-[calc(100vh-4.25rem)]">
-      {/* Workspace control bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle bg-surface-page px-3 py-2.5 sm:px-4">
-        <div className="flex w-full min-w-0 flex-wrap items-center gap-2 lg:w-auto">
-          <label htmlFor="workspace-doc-select" className="text-xs font-medium text-ink-secondary">
-            Document:
-          </label>
-          <select
-            id="workspace-doc-select"
-            value={scopeMode === "all" ? "__ALL__" : selectedDocId}
-            onChange={(e) => {
-              const val = e.target.value;
-              setActiveCitation(null);
-              if (val === "__ALL__") {
-                setScopeMode("all");
-              } else {
-                setScopeMode("selected");
-                setSelectedDocId(val);
-              }
-            }}
-            className="w-full max-w-full rounded-md border border-line-subtle bg-surface-page px-2.5 py-1.5 text-xs font-medium text-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary sm:w-auto sm:max-w-xs"
-          >
-            <option value="__ALL__">All ready documents ({readyDocs.length})</option>
-            {initialDocuments.map((doc) => (
-              <option key={doc.id} value={doc.id}>
-                {doc.title} (
-                {doc.activeVersion?.detectedFormat.toUpperCase() ??
-                  doc.latestVersion.detectedFormat.toUpperCase()}{" "}
-                ·
-                {doc.activeVersion
-                  ? `Active v${doc.activeVersion.versionNumber}`
-                  : `v${doc.latestVersion.versionNumber}`}
-                )
-              </option>
-            ))}
-          </select>
+    <div className="flex min-h-0 w-full max-w-full flex-1 flex-col overflow-x-hidden bg-surface-page lg:h-screen">
+      {/* Workspace Control Bar */}
+      <div className="border-b border-line-subtle bg-surface-page px-3 py-2.5 sm:px-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex w-full min-w-0 flex-wrap items-center gap-2 lg:w-auto">
+            <label
+              htmlFor="workspace-doc-select"
+              className="text-xs font-medium text-ink-secondary"
+            >
+              Document:
+            </label>
+            <select
+              id="workspace-doc-select"
+              value={scopeMode === "all" ? "__ALL__" : selectedDocId}
+              onChange={(e) => {
+                const val = e.target.value;
+                setActiveCitation(null);
+                if (val === "__ALL__") {
+                  setScopeMode("all");
+                } else {
+                  setScopeMode("selected");
+                  setSelectedDocId(val);
+                  setMultiDocIds([val]);
+                }
+              }}
+              className="w-full max-w-full rounded-md border border-line-subtle bg-surface-page px-2.5 py-1.5 text-xs font-medium text-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary sm:w-auto sm:max-w-xs"
+            >
+              <option value="__ALL__">All ready documents ({readyDocs.length})</option>
+              {documents.map((doc) => (
+                <option key={doc.id} value={doc.id}>
+                  {doc.title} (
+                  {doc.activeVersion?.detectedFormat.toUpperCase() ??
+                    doc.latestVersion.detectedFormat.toUpperCase()}{" "}
+                  ·{" "}
+                  {doc.activeVersion
+                    ? `Active v${doc.activeVersion.versionNumber}`
+                    : `v${doc.latestVersion.versionNumber}`}
+                  )
+                </option>
+              ))}
+            </select>
 
-          <select
-            aria-label="Conversation history"
-            value={activeConversationId ?? ""}
-            onChange={(e) => {
-              const val = e.target.value;
-              if (!val) handleNewConversation();
-              else void loadConversation(val);
-            }}
-            className="w-full max-w-full rounded-md border border-line-subtle bg-surface-page px-2.5 py-1.5 text-xs text-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary sm:w-auto sm:max-w-[220px]"
-          >
-            <option value="">New conversation</option>
-            {conversations.map((conv) => (
-              <option key={conv.id} value={conv.id}>
-                {conv.title}
-              </option>
-            ))}
-          </select>
+            {readyDocs.length > 1 ? (
+              <button
+                type="button"
+                onClick={() => setShowScopeFilter((prev) => !prev)}
+                data-testid="toggle-scope-filter"
+                aria-expanded={showScopeFilter}
+                className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
+                  scopeMode === "multi"
+                    ? "border-brand-primary bg-brand-tint text-brand-primary"
+                    : "border-line-subtle bg-surface-page text-ink-secondary hover:bg-surface-secondary"
+                }`}
+              >
+                <Filter className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Scope ({scopeMode === "multi" ? multiDocIds.length : "1 / All"})</span>
+              </button>
+            ) : null}
 
-          <button
-            type="button"
-            onClick={handleNewConversation}
-            className="inline-flex items-center gap-1 rounded-md border border-line-subtle bg-surface-secondary px-2.5 py-1.5 text-xs font-medium text-ink-primary hover:bg-surface-page focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>New</span>
-          </button>
+            <select
+              aria-label="Conversation history"
+              value={activeConversationId ?? ""}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (!val) handleNewConversation();
+                else void loadConversation(val);
+              }}
+              className="w-full max-w-full rounded-md border border-line-subtle bg-surface-page px-2.5 py-1.5 text-xs text-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary sm:w-auto sm:max-w-[220px]"
+            >
+              <option value="">New conversation</option>
+              {conversations.map((conv) => (
+                <option key={conv.id} value={conv.id}>
+                  {conv.title}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={handleNewConversation}
+              data-testid="new-conversation-btn"
+              className="inline-flex items-center gap-1 rounded-md border border-line-subtle bg-surface-secondary px-2.5 py-1.5 text-xs font-medium text-ink-primary hover:bg-surface-page focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>New chat</span>
+            </button>
+          </div>
+
+          {/* Mobile Panel Switcher */}
+          <div className="flex rounded-md border border-line-subtle bg-surface-secondary p-0.5 lg:hidden">
+            <button
+              type="button"
+              onClick={() => setMobileTab("chat")}
+              data-testid="mobile-tab-chat"
+              className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium ${
+                mobileTab === "chat"
+                  ? "bg-surface-page text-brand-primary shadow-sm"
+                  : "text-ink-secondary"
+              }`}
+            >
+              <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Chat</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileTab("viewer")}
+              data-testid="mobile-tab-viewer"
+              className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium ${
+                mobileTab === "viewer"
+                  ? "bg-surface-page text-brand-primary shadow-sm"
+                  : "text-ink-secondary"
+              }`}
+            >
+              <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Document</span>
+            </button>
+            {hasEvidenceDrawer ? (
+              <button
+                type="button"
+                onClick={() => setMobileTab("evidence")}
+                data-testid="mobile-tab-evidence"
+                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium ${
+                  mobileTab === "evidence"
+                    ? "bg-surface-page text-brand-primary shadow-sm"
+                    : "text-ink-secondary"
+                }`}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Evidence</span>
+              </button>
+            ) : null}
+          </div>
         </div>
 
-        {/* Mobile panel switch */}
-        <div className="flex rounded-md border border-line-subtle bg-surface-secondary p-0.5 lg:hidden">
-          <button
-            type="button"
-            onClick={() => setMobileTab("chat")}
-            data-testid="mobile-tab-chat"
-            className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium ${
-              mobileTab === "chat"
-                ? "bg-surface-page text-brand-primary shadow-sm"
-                : "text-ink-secondary"
-            }`}
+        {/* Multi-document scope filter drawer */}
+        {showScopeFilter ? (
+          <div
+            data-testid="multi-doc-scope-picker"
+            className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-line-subtle pt-2.5 text-xs"
           >
-            <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Chat</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobileTab("viewer")}
-            data-testid="mobile-tab-viewer"
-            className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium ${
-              mobileTab === "viewer"
-                ? "bg-surface-page text-brand-primary shadow-sm"
-                : "text-ink-secondary"
-            }`}
-          >
-            <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Document</span>
-          </button>
-        </div>
+            <span className="font-medium text-ink-secondary">Include documents in Q&amp;A:</span>
+            {readyDocs.map((doc) => {
+              const checked =
+                scopeMode === "all" ||
+                (scopeMode === "selected" && selectedDocId === doc.id) ||
+                (scopeMode === "multi" && multiDocIds.includes(doc.id));
+              return (
+                <label
+                  key={doc.id}
+                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 ${
+                    checked
+                      ? "border-brand-primary bg-brand-tint/60 text-brand-primary"
+                      : "border-line-subtle bg-surface-secondary text-ink-secondary"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={scopeMode === "multi" ? multiDocIds.includes(doc.id) : checked}
+                    onChange={() => toggleMultiDoc(doc.id)}
+                    className="h-3.5 w-3.5 rounded border-line-subtle text-brand-primary"
+                  />
+                  <span className="max-w-[160px] truncate">{doc.title}</span>
+                </label>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setShowScopeFilter(false)}
+              className="ml-auto text-ink-secondary hover:text-ink-primary"
+            >
+              Done
+            </button>
+          </div>
+        ) : null}
       </div>
 
-      {/* Two-Panel Split Workspace */}
+      {/* Three-Region Split Workspace (Left: Document Viewer, Center: Conversation, Right: Citation Evidence) */}
       <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 lg:grid-cols-12">
-        {/* LEFT PANEL: Document & Citation Evidence Viewer */}
+        {/* LEFT PANEL: Document Viewer */}
         <section
           aria-label="Document evidence viewer"
-          className={`flex min-h-0 min-w-0 flex-col border-line-subtle lg:col-span-7 lg:border-r ${
-            mobileTab === "viewer" ? "flex" : "hidden lg:flex"
-          }`}
+          className={`flex min-h-0 min-w-0 flex-col border-line-subtle lg:border-r ${
+            hasEvidenceDrawer ? "lg:col-span-5" : "lg:col-span-6"
+          } ${mobileTab === "viewer" ? "flex" : "hidden lg:flex"}`}
         >
-          {/* Active Citation Evidence Banner */}
+          {/* Active Citation Quick Banner (compact on left viewer header) */}
           {activeCitation ? (
             <div
               data-testid="active-citation-banner"
-              className={`border-b border-line-subtle px-4 py-2.5 text-xs ${
+              className={`border-b border-line-subtle px-4 py-2 text-xs ${
                 activeCitation.isDeletedDocument || !activeCitation.isActiveVersion
                   ? "bg-amber-50 text-status-warning"
                   : "bg-brand-tint/60 text-ink-primary"
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 font-medium">
+                <div className="flex flex-wrap items-center gap-2 font-medium">
                   <span className="rounded bg-brand-primary px-1.5 py-0.5 text-[11px] font-semibold text-white">
                     Citation [{activeCitation.citationNumber}]
                   </span>
@@ -455,15 +611,11 @@ export function RagWorkspace({
               </div>
 
               {activeCitation.versionStatusNote ? (
-                <p className="mt-1.5 flex items-center gap-1.5 font-medium text-status-warning">
+                <p className="mt-1 flex items-center gap-1.5 font-medium text-status-warning">
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>{activeCitation.versionStatusNote}</span>
                 </p>
               ) : null}
-
-              <blockquote className="mt-1.5 border-l-2 border-brand-primary pl-2.5 text-xs italic text-ink-secondary">
-                “{activeCitation.excerpt}”
-              </blockquote>
             </div>
           ) : null}
 
@@ -510,8 +662,7 @@ export function RagWorkspace({
               <div className="mx-auto mt-10 max-w-md rounded-lg border border-amber-200 bg-amber-50 p-5 text-xs text-ink-primary">
                 <p className="font-semibold text-status-warning">Source document deleted</p>
                 <p className="mt-1 text-ink-secondary">
-                  This document was deleted and cannot be opened in the binary viewer. The preserved
-                  citation excerpt is shown above.
+                  This document was deleted and cannot be opened in the viewer.
                 </p>
               </div>
             ) : previewError ? (
@@ -546,17 +697,17 @@ export function RagWorkspace({
           </div>
         </section>
 
-        {/* RIGHT PANEL: Grounded Q&A & Clickable Citations */}
+        {/* CENTER PANEL: Grounded Q&A Conversation */}
         <section
           aria-label="Grounded Q&A conversation"
-          className={`flex min-h-0 min-w-0 flex-col bg-surface-page lg:col-span-5 ${
-            mobileTab === "chat" ? "flex" : "hidden lg:flex"
-          }`}
+          className={`flex min-h-0 min-w-0 flex-col border-line-subtle bg-surface-page ${
+            hasEvidenceDrawer ? "lg:col-span-4 lg:border-r" : "lg:col-span-6"
+          } ${mobileTab === "chat" ? "flex" : "hidden lg:flex"}`}
         >
           <div className="border-b border-line-subtle px-4 py-2.5">
             <h2 className="text-sm font-semibold text-ink-primary">Grounded Q&amp;A</h2>
-            <p className="text-xs text-ink-secondary">
-              Answers are restricted strictly to retrieved active document chunks.
+            <p className="truncate text-xs text-ink-secondary" data-testid="qa-scope-indicator">
+              Scope: {getScopeSummaryLabel()}
             </p>
           </div>
 
@@ -565,8 +716,8 @@ export function RagWorkspace({
               <div className="rounded-lg border border-line-subtle bg-surface-secondary p-6 text-center">
                 <p className="text-sm font-medium text-ink-primary">Ask about your documents</p>
                 <p className="mt-1 text-xs text-ink-secondary">
-                  Every factual statement includes clickable citations linked directly to the page,
-                  table row, slide, section, or line number in the viewer.
+                  Answers use strictly retrieved active document versions and return insufficient
+                  evidence if the selected sources do not support an answer.
                 </p>
               </div>
             ) : (
@@ -595,7 +746,10 @@ export function RagWorkspace({
                       ) : null}
 
                       {msg.insufficientEvidence ? (
-                        <div className="rounded border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-status-warning">
+                        <div
+                          data-testid="insufficient-evidence-banner"
+                          className="rounded border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-status-warning"
+                        >
                           Insufficient evidence in selected active documents
                         </div>
                       ) : msg.evidenceStatus === "conflicting" ? (
@@ -658,6 +812,19 @@ export function RagWorkspace({
                 </article>
               ))
             )}
+
+            {asking ? (
+              <div
+                aria-live="polite"
+                className="flex items-center gap-2 rounded-lg border border-line-subtle bg-surface-secondary px-3.5 py-2.5 text-xs text-ink-secondary"
+              >
+                <Loader2
+                  className="h-3.5 w-3.5 animate-spin text-brand-primary"
+                  aria-hidden="true"
+                />
+                <span>Retrieving active chunks and verifying citations...</span>
+              </div>
+            ) : null}
           </div>
 
           {chatError ? (
@@ -680,7 +847,7 @@ export function RagWorkspace({
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder="Ask a question grounded in your uploaded documents..."
+                placeholder="Ask a question (Enter to send, Shift+Enter for new line)..."
                 className="flex-1 resize-none rounded-md border border-line-subtle bg-surface-page px-3 py-2 text-sm text-ink-primary placeholder:text-ink-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
               />
               <button
@@ -699,6 +866,78 @@ export function RagWorkspace({
             </div>
           </form>
         </section>
+
+        {/* RIGHT PANEL: Verified Citation Evidence Inspector */}
+        {activeCitation ? (
+          <aside
+            aria-label="Citation evidence inspector"
+            data-testid="evidence-inspector-panel"
+            className={`flex min-h-0 min-w-0 flex-col bg-surface-secondary lg:col-span-3 ${
+              mobileTab === "evidence" ? "flex" : "hidden lg:flex"
+            }`}
+          >
+            <div className="flex items-center justify-between border-b border-line-subtle bg-surface-page px-4 py-2.5">
+              <div className="flex items-center gap-1.5">
+                <ShieldCheck className="h-4 w-4 text-status-success" aria-hidden="true" />
+                <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-primary">
+                  Verified Evidence [{activeCitation.citationNumber}]
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveCitation(null);
+                  if (mobileTab === "evidence") setMobileTab("chat");
+                }}
+                aria-label="Close evidence panel"
+                className="rounded p-1 text-ink-secondary hover:bg-surface-secondary hover:text-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto p-4 text-xs">
+              <div className="rounded-md border border-line-subtle bg-surface-page p-3 space-y-1.5">
+                <p className="font-semibold text-ink-primary">{activeCitation.documentTitle}</p>
+                <p className="text-ink-secondary">
+                  {activeCitation.sourceLabel} · Version v{activeCitation.versionNumber}{" "}
+                  {activeCitation.isActiveVersion ? "(Active)" : "(Historical)"}
+                </p>
+                {typeof activeCitation.score === "number" ? (
+                  <p className="text-[11px] text-ink-secondary tabular-nums">
+                    Relevance score: {activeCitation.score.toFixed(4)}
+                  </p>
+                ) : null}
+              </div>
+
+              {activeCitation.versionStatusNote ? (
+                <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-status-warning">
+                  {activeCitation.versionStatusNote}
+                </div>
+              ) : null}
+
+              <div className="space-y-1.5">
+                <p className="font-semibold uppercase tracking-wide text-[11px] text-ink-secondary">
+                  Cited Excerpt
+                </p>
+                <blockquote className="rounded-md border-l-2 border-brand-primary bg-surface-page p-3 italic leading-relaxed text-ink-primary">
+                  “{activeCitation.excerpt}”
+                </blockquote>
+              </div>
+
+              {activeCitation.chunkContent ? (
+                <div className="space-y-1.5">
+                  <p className="font-semibold uppercase tracking-wide text-[11px] text-ink-secondary">
+                    Stored Source Chunk Context
+                  </p>
+                  <div className="rounded-md border border-line-subtle bg-surface-page p-3 whitespace-pre-wrap leading-relaxed text-ink-secondary">
+                    {activeCitation.chunkContent}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </aside>
+        ) : null}
       </div>
     </div>
   );

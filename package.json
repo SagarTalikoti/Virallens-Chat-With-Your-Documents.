@@ -19,7 +19,7 @@
     "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,md,css,yml,yaml}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,js,mjs,json,md,css,yml,yaml}\"",
     "test": "pnpm -r --if-present test",
-    "test:e2e": "node e2e/stage9-citation-viewer.mjs && node e2e/stage10-lifecycle.mjs",
+    "test:e2e": "node e2e/stage9-citation-viewer.mjs && node e2e/stage10-lifecycle.mjs && node e2e/stage11-full-journey.mjs",
     "db:migrate": "pnpm --filter @virallens/api db:migrate",
     "db:status": "pnpm --filter @virallens/api db:status",
     "infra:up": "docker compose up -d",

@@ -142,6 +142,22 @@ async function main() {
         signedUrlTtlSeconds: 120,
         uploadRateLimitMax: 200,
       },
+      rag: {
+        embeddingProvider,
+        llmProvider: {
+          providerName: "openai",
+          modelName: "gpt-4.1-mini",
+          generateAnswer: () =>
+            Promise.resolve({
+              answer: "Test stub answer.",
+              insufficientEvidence: false,
+              citedEvidenceIds: [],
+              providerName: "openai",
+              modelName: "gpt-4.1-mini",
+            }),
+        },
+        ragRateLimitMax: 100,
+      },
     });
 
     await new Promise((resolve, reject) => {
@@ -284,11 +300,15 @@ async function main() {
       "utf8"
     );
 
-    // 1. Login -> Dashboard
+    // 1. Login -> Dashboard -> Documents
     await page.goto(`${webOrigin}/login`, { waitUntil: "networkidle" });
     await page.fill('input[type="email"]', "lifecycle-e2e@example.com");
     await page.fill('input[type="password"]', "Password123");
     await Promise.all([page.waitForURL("**/dashboard"), page.click('button[type="submit"]')]);
+    await Promise.all([
+      page.waitForURL("**/documents"),
+      page.click('[data-testid="desktop-nav-documents"]'),
+    ]);
 
     // 2. Upload v1 and wait for worker -> Active v1
     await page.setInputFiles('input[aria-label="Choose a file to upload"]', v1File);

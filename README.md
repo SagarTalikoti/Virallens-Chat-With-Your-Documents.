@@ -158,38 +158,46 @@ ViralLens validates, inspects, and stores multi-format uploads in private S3-com
 
 ---
 
-## Authentication Architecture
+## Authentication Architecture (Clerk)
 
-ViralLens implements server-side session authentication backed by PostgreSQL (`users` and `sessions` tables) and Argon2id password hashing:
+ViralLens uses **Clerk** (`@clerk/nextjs` on Next.js App Router and `@clerk/express` on the Express API) for user registration, sign-in, session management, and profile administration:
 
-- **Password hashing**: `argon2` (`argon2id`, 64 MiB memory cost, time cost `3`, parallelism `1`). Plaintext passwords are never stored, returned, or logged (`pino` redacts `password`, `passwordHash`, `cookie`, and `authorization`). Unknown emails run a dummy Argon2id verification and return the same generic `401 Invalid email or password` error as incorrect passwords.
-- **Endpoints**:
-  - `POST /auth/register` — Zod-validated (`name`, normalized lowercase `email`, strong `password`), creates user (`201`), revokes any prior session cookie, issues a fresh session cookie.
-  - `POST /auth/login` — verifies credentials (`200`), revokes any prior session cookie (session fixation protection), issues a fresh session cookie.
-  - `POST /auth/logout` — requires authenticated session + CSRF check, revokes the active session in PostgreSQL, clears the cookie (`200`).
-  - `POST /auth/logout-all` — revokes all active sessions for the authenticated user (`200`).
-  - `GET /auth/me` — returns `{ user }` derived strictly from the validated server-side session (`401` if missing/expired/revoked).
-
-### Session Lifecycle & Cookie/CSRF Decisions
-
-1. **Opaque Token + Keyed Hash Storage**: Login/registration generates 32 cryptographically random bytes (`base64url`) and stores only `HMAC-SHA256(token, SESSION_SECRET)` in `sessions.token_hash`. Raw tokens exist only in the client's `HttpOnly` cookie and are never stored in `localStorage` or `sessionStorage`.
-2. **Cookie Attributes**: `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` in `NODE_ENV=production`, with explicit `expires` matching `SESSION_TTL_HOURS`.
-3. **Validation & Expiration**: Every protected request hashes the cookie token and queries `sessions JOIN users WHERE token_hash = $1 AND expires_at > NOW()`. Missing, revoked, or expired sessions clear the cookie and return `401`.
-4. **CSRF & Origin Validation**: All state-changing requests (`POST`, `PUT`, `PATCH`, `DELETE`) enforce strict `Origin` / `Referer` matching against `CORS_ORIGIN`. Cookie-authenticated mutations missing `Origin`/`Referer` also require a custom `X-Requested-With` header, rejecting cross-site or unverified requests with `403`.
-5. **Frontend SSR Protection**: Next.js Server Components (`/dashboard`, `/login`, `/register`, `/`) forward only the incoming `HttpOnly` session cookie to `/auth/me` with `cache: "no-store"`.
+- **Sign-In & Sign-Up Methods**: Prebuilt `<SignIn />` (`/sign-in`) and `<SignUp />` (`/sign-up`) components supporting **Email/Password**, **Email OTP**, **Google**, and **GitHub** (configured in the Clerk Dashboard; phone/SMS authentication disabled). Legacy `/login` and `/register` routes redirect to `/sign-in` and `/sign-up`.
+- **Frontend Route Protection**: `apps/web/src/middleware.ts` uses `clerkMiddleware()` + `createRouteMatcher` to protect `/dashboard`, `/documents`, `/workspace`, and `/settings`. Server Components verify sessions via `await auth()` and `getServerSessionUser()`.
+- **Backend API Verification**: Express registers `clerkMiddleware()` globally and enforces `createRequireAuthMiddleware` (`getAuth(req)`) on every `/api/*` route. Every incoming request verifies the Clerk session JWT (`Authorization: Bearer <token>`) server-side; `req.user.id` is derived exclusively from the verified Clerk session (`user_...` string ID, never trusted from client body/query/headers).
+- **Non-UUID User IDs & Safe Legacy Migration**: Migration `0011_clerk_authentication.sql` drops the legacy `sessions` table and `password_hash` column, converts `users.id` and all `user_id` ownership columns (`documents`, `document_versions`, `document_extracted_units`, `document_chunks`, `conversations`, `messages`, `citations`, `processing_jobs`, `deletion_jobs`) from `uuid` to `text` while preserving all existing rows, and atomically links legacy accounts when a matching verified email signs in through Clerk.
+- **Profile, Webhooks & Account Deletion**:
+  - `/settings` embeds Clerk's prebuilt `<UserProfile />` alongside ViralLens's account deletion workflow (`DELETE /api/auth/account` / `DELETE /api/account`).
+  - `POST /api/webhooks/clerk` verifies Svix signatures via `verifyWebhook(req, { signingSecret: CLERK_WEBHOOK_SECRET })` for `user.created`, `user.updated`, and `user.deleted`.
+  - Account deletion (from `/settings` or Clerk `user.deleted` webhook) deletes the Clerk user, quarantines all documents, removes all objects from private S3/Backblaze B2 storage, and hard-deletes all database records (`conversations`, `messages`, `citations`, `documents`, `document_versions`, `document_extracted_units`, `document_chunks`, `processing_jobs`, `users`).
 
 ### Authentication Environment Variables
 
-| Variable                    | Purpose                                                    | Default / Example             |
-| :-------------------------- | :--------------------------------------------------------- | :---------------------------- |
-| `SESSION_SECRET`            | HMAC key for session token hashing (`>= 32` chars in prod) | Placeholder in `.env.example` |
-| `SESSION_COOKIE_NAME`       | Session cookie name                                        | `virallens_session`           |
-| `SESSION_TTL_HOURS`         | Session lifetime in hours                                  | `168` (7 days)                |
-| `AUTH_RATE_LIMIT_WINDOW_MS` | Auth rate-limit window (ms)                                | `900000` (15 min)             |
-| `AUTH_RATE_LIMIT_MAX`       | Max register/login attempts per IP per window              | `15`                          |
-| `CORS_ORIGIN`               | Allowed frontend origin                                    | `http://localhost:3000`       |
-| `NEXT_PUBLIC_API_URL`       | Browser-accessible API base URL                            | `http://localhost:4000`       |
-| `API_INTERNAL_URL`          | Server-side Next.js -> API base URL                        | `http://localhost:4000`       |
+| Variable                                          | Purpose                                                 | Required                |
+| :------------------------------------------------ | :------------------------------------------------------ | :---------------------- |
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`               | Clerk publishable key (browser + server)                | Yes                     |
+| `CLERK_SECRET_KEY`                                | Clerk secret key (server-only, never expose to browser) | Yes                     |
+| `CLERK_WEBHOOK_SECRET`                            | Svix signing secret for `POST /api/webhooks/clerk`      | Required for webhooks   |
+| `NEXT_PUBLIC_CLERK_SIGN_IN_URL`                   | Sign-in route (`/sign-in`)                              | Recommended             |
+| `NEXT_PUBLIC_CLERK_SIGN_UP_URL`                   | Sign-up route (`/sign-up`)                              | Recommended             |
+| `NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL` | Post sign-in redirect (`/dashboard`)                    | Recommended             |
+| `NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL` | Post sign-up redirect (`/dashboard`)                    | Recommended             |
+| `AUTH_RATE_LIMIT_WINDOW_MS`                       | Auth API rate-limit window (ms)                         | Default `900000`        |
+| `AUTH_RATE_LIMIT_MAX`                             | Max auth API requests per IP per window                 | Default `30`            |
+| `CORS_ORIGIN`                                     | Allowed frontend origin                                 | `http://localhost:3000` |
+| `NEXT_PUBLIC_API_URL`                             | Browser-accessible API base URL                         | `http://localhost:4000` |
+| `API_INTERNAL_URL`                                | Server-side Next.js -> API base URL                     | `http://localhost:4000` |
+
+### Clerk Setup Steps (Selected App: `app_3NILSIxBcHDYNSUyKnVoj9IVo3n`)
+
+1. Sign in with the Clerk CLI and link your project to the selected Clerk application:
+   ```bash
+   npx -y clerk@latest auth login
+   npx -y clerk@latest link --app app_3NILSIxBcHDYNSUyKnVoj9IVo3n
+   npx -y clerk@latest env pull
+   ```
+2. Ensure `CLERK_SECRET_KEY`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, and (for webhooks) `CLERK_WEBHOOK_SECRET` are set in `.env` (never commit `.env`).
+3. In the Clerk Dashboard for `app_3NILSIxBcHDYNSUyKnVoj9IVo3n`, enable **Email/Password**, **Email OTP**, **Google**, and **GitHub** (keep Phone/SMS disabled).
 
 ---
 
@@ -214,9 +222,8 @@ ViralLens uses **PostgreSQL 16** with the **`pgvector`** extension (`vector(1536
 
 | Table               | Purpose                                            | Key Constraints / Relationships                                                                                |
 | :------------------ | :------------------------------------------------- | :------------------------------------------------------------------------------------------------------------- |
-| `users`             | Registered accounts                                | Lowercase normalized unique `email`                                                                            |
-| `sessions`          | Hashed opaque cookie sessions                      | `user_id -> users(id) ON DELETE CASCADE`, unique `token_hash`                                                  |
-| `documents`         | Logical document owned by a user                   | `user_id -> users(id)`, deferred FK `active_version_id -> document_versions(id)`                               |
+| `users`             | Clerk-synced & migrated accounts (`text` ID PK)    | Lowercase normalized unique `email`, `auth_provider` (`clerk` \| `legacy`)                                     |
+| `documents`         | Logical document owned by a user (`user_id` text)  | `user_id -> users(id)`, deferred FK `active_version_id -> document_versions(id)`                               |
 | `document_versions` | Immutable uploaded file versions                   | `is_active` requires `processing_stage = 'ready'`; partial unique index `(document_id) WHERE is_active = true` |
 | `document_chunks`   | Page-attributed text + `vector(1536)` + `tsvector` | Composite FK `(version_id, document_id, user_id)`, HNSW + GIN indexes                                          |
 | `conversations`     | Document-scoped chat threads                       | Composite FK `(document_id, user_id) -> documents(id, user_id) ON DELETE CASCADE`                              |
@@ -244,7 +251,7 @@ ViralLens uses **PostgreSQL 16** with the **`pgvector`** extension (`vector(1536
 
 ## Running & Inspecting Migrations
 
-Migrations live in `apps/api/migrations/` (`0001_*.sql` through `0010_*.sql`) and are executed in deterministic version order under a PostgreSQL advisory lock (`pg_advisory_lock`).
+Migrations live in `apps/api/migrations/` (`0001_*.sql` through `0011_*.sql`) and are executed in deterministic version order under a PostgreSQL advisory lock (`pg_advisory_lock`).
 
 - **Apply all pending migrations**:
   ```bash
@@ -314,3 +321,14 @@ Because PostgreSQL and external S3/R2 storage cannot participate in a single 2PC
 1. **Immediate Quarantine (`DELETE /api/documents/:id`)**: Under a `FOR UPDATE` transaction lock, ViralLens immediately sets `documents.deleted_at = NOW()`, clears `active_version_id`, sets `is_active = false` on all versions, cancels any pending/processing ingestion jobs, and records a single `deletion_jobs` entry (`idx_deletion_jobs_active_document` prevents duplicate active jobs) holding all version `storage_keys`. Returns `202 Accepted` while cleanup is pending. All read, download, signed-URL, preview, citation-verification, and RAG retrieval endpoints immediately reject access (`404`).
 2. **Verified Object Storage & Database Cleanup (`DeletionWorkerService`)**: The background worker claims pending deletion jobs with `FOR UPDATE SKIP LOCKED`, deletes every version object key from private object storage (treating missing keys/`404` idempotently), and—only after all objects are removed—executes a transaction that scrubs deleted document IDs from `conversations.selected_document_ids`, hard-deletes the `documents` row (`ON DELETE CASCADE` removes `document_versions`, `document_extracted_units`, `document_chunks` including embeddings and `tsv`, `processing_jobs`, `citations` referencing those chunks, and single-document conversations), and marks `deletion_jobs.status = 'completed'`.
 3. **Failure Recovery & Audit Visibility**: Transient storage errors preserve remaining object keys and reschedule with exponential backoff (up to `max_attempts`, recoverable on worker restart via `recoverStaleJobs`). Users can monitor cleanup state and retry failed jobs via `GET /api/documents/deletions`, `GET /api/documents/deletions/:jobId`, and `POST /api/documents/deletions/:jobId/retry`.
+
+---
+
+## Frontend Application Structure (Stage 11)
+
+ViralLens uses a persistent, responsive Next.js App Router shell (`AppShell`) with server-side session checks (`getServerSessionUser`) and middleware route protection:
+
+- **`/dashboard` (Dashboard Overview)**: Real workspace metrics computed solely from authenticated database queries (total documents, ready count, processing/failed count, conversation count), recent documents with status badges and one-click `Open in Viewer`, recent conversations with direct resume links, and cleanup alerts.
+- **`/documents` (Document Library & Upload)**: Drag-and-drop and multi-file upload queue with per-file progress and client/server validation, live worker polling, search + category + processing-stage filters, active vs. historical replacement status indicators, expandable version history drawers, retry actions, safe deletion confirmation dialog, and durable cleanup queue monitor.
+- **`/workspace` (Chat & Evidence Workspace)**: Desktop three-region split layout (Left: multi-format PDF/document viewer; Center: persisted conversation thread with multi-document scope filtering, `Enter` to send / `Shift+Enter` for newline, insufficient-evidence alerts, and prompt-injection warnings; Right: DB-verified Citation Evidence inspector showing exact location, excerpt, relevance score, and full retrieved chunk context) with responsive mobile tab switching.
+- **`/settings` (Account & Profile)**: Embeds Clerk's `<UserProfile />` for managing email, password, connected OAuth providers (Google/GitHub), and active sessions, plus ViralLens account deletion (`DELETE /api/auth/account`) that purges all documents, embeddings, conversations, and private storage objects.
