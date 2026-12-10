@@ -2,6 +2,7 @@ import { createApp } from "./app.js";
 import { parseEnv } from "./config/env.js";
 import { checkDatabaseHealth, createDatabasePool, verifyDatabaseConnection } from "./lib/db.js";
 import { createLogger } from "./lib/logger.js";
+import { S3StorageProvider } from "./modules/storage/s3-storage.service.js";
 
 async function main(): Promise<void> {
   const env = parseEnv();
@@ -10,6 +11,15 @@ async function main(): Promise<void> {
 
   await verifyDatabaseConnection(pool);
   logger.info("PostgreSQL connection and pgvector extension verified");
+
+  const storage = new S3StorageProvider({
+    endpoint: env.STORAGE_ENDPOINT,
+    region: env.STORAGE_REGION,
+    bucket: env.STORAGE_BUCKET,
+    accessKeyId: env.STORAGE_ACCESS_KEY_ID,
+    secretAccessKey: env.STORAGE_SECRET_ACCESS_KEY,
+    forcePathStyle: env.STORAGE_FORCE_PATH_STYLE,
+  });
 
   const app = createApp({
     corsOrigin: env.CORS_ORIGIN,
@@ -23,6 +33,17 @@ async function main(): Promise<void> {
       isProduction: env.NODE_ENV === "production",
       rateLimitWindowMs: env.AUTH_RATE_LIMIT_WINDOW_MS,
       rateLimitMax: env.AUTH_RATE_LIMIT_MAX,
+    },
+    documents: {
+      storage,
+      limits: {
+        maxUploadBytes: env.MAX_UPLOAD_MB * 1024 * 1024,
+        maxArchiveUncompressedBytes: env.MAX_ARCHIVE_UNCOMPRESSED_MB * 1024 * 1024,
+        maxArchiveEntries: env.MAX_ARCHIVE_ENTRIES,
+        maxCompressionRatio: env.MAX_ARCHIVE_COMPRESSION_RATIO,
+      },
+      signedUrlTtlSeconds: env.SIGNED_URL_TTL_SECONDS,
+      uploadRateLimitMax: env.UPLOAD_RATE_LIMIT_MAX,
     },
   });
 

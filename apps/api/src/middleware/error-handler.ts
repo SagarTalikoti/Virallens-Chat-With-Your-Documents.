@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
+import { MulterError } from "multer";
 import type pino from "pino";
 import { ZodError } from "zod";
 import type { ApiErrorEnvelope } from "@virallens/shared";
@@ -7,6 +8,21 @@ import { AppError } from "../lib/errors.js";
 export function createErrorHandler(logger: pino.Logger) {
   return (err: unknown, req: Request, res: Response, _next: NextFunction): void => {
     const requestId = req.requestId || "req_unknown";
+
+    if (err instanceof MulterError) {
+      const status = err.code === "LIMIT_FILE_SIZE" ? 413 : 400;
+      const code = err.code === "LIMIT_FILE_SIZE" ? "FILE_TOO_LARGE" : "UPLOAD_ERROR";
+      const message =
+        err.code === "LIMIT_FILE_SIZE"
+          ? "Uploaded file exceeds the maximum allowed upload size."
+          : err.message;
+      const payload: ApiErrorEnvelope = {
+        error: { code, message, requestId },
+      };
+      logger.warn({ code, statusCode: status, requestId }, message);
+      res.status(status).json(payload);
+      return;
+    }
 
     if (err instanceof AppError) {
       const payload: ApiErrorEnvelope = {

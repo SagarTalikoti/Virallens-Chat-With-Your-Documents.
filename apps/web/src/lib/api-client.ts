@@ -1,10 +1,15 @@
 import {
   ApiErrorEnvelopeSchema,
   AuthResponseSchema,
+  DocumentListResponseSchema,
   LogoutResponseSchema,
+  UploadDocumentResponseSchema,
   type AuthUser,
+  type DocumentListQuery,
+  type DocumentListResponse,
   type LoginRequest,
   type RegisterRequest,
+  type UploadDocumentResponse,
 } from "@virallens/shared";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
@@ -109,4 +114,97 @@ export async function logoutUser(): Promise<void> {
     const json: unknown = await res.json();
     LogoutResponseSchema.parse(json);
   }
+}
+
+export async function listDocuments(query: DocumentListQuery = {}): Promise<DocumentListResponse> {
+  const params = new URLSearchParams();
+  if (query.search) params.set("search", query.search);
+  if (query.category) params.set("category", query.category);
+  if (query.stage) params.set("stage", query.stage);
+  const qs = params.toString();
+
+  const res = await fetch(`${API_BASE_URL}/api/documents${qs ? `?${qs}` : ""}`, {
+    method: "GET",
+    credentials: "include",
+    cache: "no-store",
+  });
+
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+
+  const json: unknown = await res.json();
+  const parsed = DocumentListResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected documents response.");
+  }
+  return parsed.data;
+}
+
+export function uploadDocumentWithProgress(
+  file: File,
+  options: { title?: string; onProgress?: (percent: number) => void } = {}
+): Promise<UploadDocumentResponse> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${API_BASE_URL}/api/documents/upload`);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader("X-Requested-With", "ViralLens");
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && options.onProgress) {
+        const pct = Math.min(100, Math.round((event.loaded / event.total) * 100));
+        options.onProgress(pct);
+      }
+    };
+
+    xhr.onload = () => {
+      let rawJson: unknown;
+      try {
+        rawJson = JSON.parse(xhr.responseText);
+      } catch {
+        reject(new ApiRequestError(xhr.status, "UPLOAD_FAILED", "Upload failed."));
+        return;
+      }
+
+      if (xhr.status >= 200 && xhr.status < 300) {
+        const parsed = UploadDocumentResponseSchema.safeParse(rawJson);
+        if (!parsed.success) {
+          reject(new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected upload response."));
+          return;
+        }
+        resolve(parsed.data);
+        return;
+      }
+
+      const errParsed = ApiErrorEnvelopeSchema.safeParse(rawJson);
+      if (errParsed.success) {
+        reject(
+          new ApiRequestError(
+            xhr.status,
+            errParsed.data.error.code,
+            errParsed.data.error.message,
+            errParsed.data.error.details
+          )
+        );
+        return;
+      }
+      reject(new ApiRequestError(xhr.status, "UPLOAD_FAILED", `Upload failed (${xhr.status}).`));
+    };
+
+    xhr.onerror = () => {
+      reject(new ApiRequestError(0, "NETWORK_ERROR", "Network error while uploading file."));
+    };
+
+    const formData = new FormData();
+    formData.append("file", file);
+    if (options.title && options.title.trim().length > 0) {
+      formData.append("title", options.title.trim());
+    }
+    xhr.send(formData);
+  });
+}
+
+export function getDocumentDownloadEndpoint(documentId: string): string {
+  return `${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}/download`;
 }

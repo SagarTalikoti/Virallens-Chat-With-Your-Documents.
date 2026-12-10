@@ -33,7 +33,7 @@ const EnvSchema = z
 
     STORAGE_PROVIDER: z.enum(["s3"]).default("s3"),
     STORAGE_ENDPOINT: z.string().url().default("http://localhost:9000"),
-    STORAGE_REGION: z.string().min(1).default("auto"),
+    STORAGE_REGION: z.string().min(1).default("us-east-1"),
     STORAGE_BUCKET: z.string().min(1).default("virallens-private"),
     STORAGE_ACCESS_KEY_ID: z.string().min(1).default("minioadmin"),
     STORAGE_SECRET_ACCESS_KEY: z.string().min(1).default("minioadmin_dev_password"),
@@ -45,6 +45,12 @@ const EnvSchema = z
 
     MAX_UPLOAD_MB: z.coerce.number().int().min(1).max(100).default(25),
     MAX_PDF_PAGES: z.coerce.number().int().min(1).max(2000).default(300),
+    MAX_SPREADSHEET_SHEETS: z.coerce.number().int().min(1).max(200).default(50),
+    MAX_PRESENTATION_SLIDES: z.coerce.number().int().min(1).max(1000).default(300),
+    MAX_ARCHIVE_UNCOMPRESSED_MB: z.coerce.number().int().min(1).max(500).default(100),
+    MAX_ARCHIVE_ENTRIES: z.coerce.number().int().min(10).max(20000).default(2000),
+    MAX_ARCHIVE_COMPRESSION_RATIO: z.coerce.number().int().min(10).max(1000).default(100),
+    UPLOAD_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(1000).default(30),
     WORKER_POLL_INTERVAL_MS: z.coerce.number().int().min(250).max(60000).default(2000),
     WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(2),
 

@@ -1,7 +1,9 @@
 import { redirect } from "next/navigation";
-import { FileText, ShieldCheck, UserCheck } from "lucide-react";
+import { FileText, UserCheck } from "lucide-react";
+import { DocumentWorkspace } from "@/components/document-workspace";
 import { LogoutButton } from "@/components/logout-button";
 import { getServerSessionUser } from "@/lib/server-auth";
+import { getServerDocuments } from "@/lib/server-documents";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +12,8 @@ export default async function DashboardPage() {
   if (!user) {
     redirect("/login");
   }
+
+  const initialDocuments = await getServerDocuments();
 
   return (
     <div className="min-h-screen bg-surface-page text-ink-primary">
@@ -32,41 +36,23 @@ export default async function DashboardPage() {
       </header>
 
       <main className="mx-auto max-w-5xl px-6 py-10">
-        <div className="space-y-6">
+        <div className="space-y-8">
           <div className="flex flex-col justify-between gap-4 border-b border-line-subtle pb-6 sm:flex-row sm:items-center">
             <div>
               <h1 className="text-2xl font-semibold tracking-tight text-ink-primary">
                 Welcome, {user.name}
               </h1>
               <p className="mt-1 text-sm text-ink-secondary">
-                Your authenticated session is active and isolated to your account.
+                Upload and inspect documents in your isolated private workspace.
               </p>
             </div>
-            <div className="inline-flex items-center gap-2 rounded-full border border-line-subtle bg-surface-secondary px-3 py-1 text-xs font-medium text-ink-secondary">
+            <div className="inline-flex items-center gap-2 rounded-full border border-line-subtle bg-surface-secondary px-3 py-1 text-xs font-medium text-ink-secondary tabular-nums">
               <UserCheck className="h-3.5 w-3.5 text-status-success" aria-hidden="true" />
-              <span>Authenticated Session</span>
+              <span>{initialDocuments.length} documents</span>
             </div>
           </div>
 
-          <section className="rounded-lg border border-line-subtle bg-surface-secondary p-6">
-            <div className="flex items-start gap-3">
-              <ShieldCheck
-                className="mt-0.5 h-5 w-5 shrink-0 text-brand-primary"
-                aria-hidden="true"
-              />
-              <div className="space-y-1.5">
-                <h2 className="text-sm font-semibold text-ink-primary">
-                  Private Document Workspace
-                </h2>
-                <p className="text-sm leading-6 text-ink-secondary">
-                  Account isolation is active for{" "}
-                  <span className="font-medium text-ink-primary">{user.email}</span>. Document
-                  uploads, processing status, library management, and grounded Q&amp;A will be
-                  connected in the upcoming stages.
-                </p>
-              </div>
-            </div>
-          </section>
+          <DocumentWorkspace initialDocuments={initialDocuments} />
         </div>
       </main>
     </div>

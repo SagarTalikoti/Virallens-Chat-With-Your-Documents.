@@ -2,7 +2,27 @@
 
 Grounded document intelligence platform built with Next.js App Router, Express + TypeScript, PostgreSQL (`pgvector`), and S3-compatible private object storage.
 
-> **Current Implementation Status**: Stage 4 (Authentication & Session Security) is implemented on top of the Stage 3 PostgreSQL + `pgvector` foundation. Document uploads, PDF processing, RAG, and document chat will be built in subsequent stages.
+> **Current Implementation Status**: Stage 5 (Multi-Format Upload, Validation & Private S3/MinIO Storage) is implemented on top of Stage 4 authentication and Stage 3 PostgreSQL + `pgvector`. Format-specific extraction adapters, OCR, embeddings, RAG, and chat will be implemented in subsequent stages.
+
+---
+
+## Multi-Format Upload & Private Storage (Stage 5)
+
+ViralLens validates, inspects, and stores multi-format uploads in private S3-compatible object storage (`Cloudflare R2` / local `MinIO`) while recording format, MIME, checksum, and extraction status in PostgreSQL (`0006_multiformat_metadata_and_locations.sql`).
+
+### Upload & Storage Endpoints
+
+- `POST /api/documents/upload` — authenticated, CSRF-checked, rate-limited multipart upload (`field: "file"`). Streams to temp disk, runs binary/archive/text content inspection, uploads to private S3/MinIO under `users/{userId}/documents/{documentId}/{versionId}.{ext}`, creates `documents`, `document_versions`, and `processing_jobs` (`pending`) atomically, and cleans up temp/orphaned files on failure.
+- `GET /api/documents` — lists user-owned documents (`?search=`, `?category=`, `?stage=`).
+- `GET /api/documents/:id` — returns document and version history scoped to authenticated owner (`404` otherwise).
+- `GET /api/documents/:id/status` — returns processing stage & extraction status.
+- `GET /api/documents/:id/download` — streams the file securely (`Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`) or returns a short-lived signed URL (`?mode=url`).
+
+### Format Support Honesty
+
+- **Upload, content validation & private storage implemented**: PDF, DOCX, DOC, TXT, RTF, ODT, XLSX, XLS, CSV, ODS, PPTX, PPT, ODP, HTML, HTM, XML, JSON, Markdown, EML, MSG, PNG, JPG, JPEG, TIFF, WEBP, JS, TS, JSX, TSX, PY, GO, JAVA, C, CPP, SQL, CSS.
+- **Extraction & retrieval status**: `extraction_status = 'pending'` (extraction adapters, OCR, chunking, embeddings, and RAG retrieval are deferred to Stages 6–8).
+- **Security protections**: Blocks executables (PE/ELF/Mach-O/shebang), SVG XSS, VBA macro-enabled office files (`vbaProject.bin`), ZIP Slip path traversal, archive/decompression bombs (entry count, uncompressed size, and compression ratio caps via `yauzl` header inspection), XXE `<!ENTITY` declarations, binary NUL bytes in text files, and mismatched extension-vs-content payloads.
 
 ---
 

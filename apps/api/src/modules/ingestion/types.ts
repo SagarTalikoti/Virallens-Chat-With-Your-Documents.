@@ -1,0 +1,70 @@
+import type { FormatCategory, SourceLocation } from "@virallens/shared";
+import type { Readable } from "node:stream";
+
+export interface ExtractionLimits {
+  maxPdfPages: number;
+  maxSpreadsheetSheets: number;
+  maxPresentationSlides: number;
+  maxExtractedChars: number;
+}
+
+export interface ExtractedTable {
+  caption?: string;
+  headers: string[];
+  rows: string[][];
+}
+
+export interface ExtractedUnit {
+  content: string;
+  location: SourceLocation;
+  sourceLabel: string;
+  sectionTitle?: string;
+  tables?: ExtractedTable[];
+}
+
+export interface ExtractionResult {
+  detectedFormat: string;
+  category: FormatCategory;
+  units: ExtractedUnit[];
+  warnings: string[];
+  ocrUsed: boolean;
+  pageCount?: number;
+  metadata: Record<string, unknown>;
+}
+
+export interface ExtractorInput {
+  stream: Readable;
+  fileSizeBytes: number;
+  detectedFormat: string;
+  fileExtension: string;
+  originalFilename: string;
+  limits: ExtractionLimits;
+}
+
+/**
+ * Common provider-independent ingestion contract.
+ * Format-specific extractors will be registered in Stage 6+.
+ */
+export interface FormatExtractor {
+  readonly extractorName: string;
+  readonly supportedFormats: readonly string[];
+  canHandle(detectedFormat: string): boolean;
+  extract(input: ExtractorInput): Promise<ExtractionResult>;
+}
+
+export interface OcrProvider {
+  readonly providerName: string;
+  recognizeImage(
+    imageBuffer: Buffer,
+    mimeType: string
+  ): Promise<{
+    text: string;
+    confidence?: number;
+  }>;
+}
+
+export interface ExtractorRegistry {
+  register(extractor: FormatExtractor): void;
+  resolve(detectedFormat: string): FormatExtractor | null;
+  listSupportedFormats(): string[];
+}

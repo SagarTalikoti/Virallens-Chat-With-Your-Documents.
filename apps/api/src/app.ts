@@ -15,7 +15,12 @@ import { createRequireAuthMiddleware } from "./middleware/require-auth.js";
 import { AuthRepository } from "./modules/auth/auth.repo.js";
 import { createAuthRouter } from "./modules/auth/auth.routes.js";
 import { AuthService } from "./modules/auth/auth.service.js";
+import { DocumentsRepository } from "./modules/documents/documents.repo.js";
+import { createDocumentsRouter } from "./modules/documents/documents.routes.js";
+import { DocumentsService } from "./modules/documents/documents.service.js";
 import { createHealthRouter } from "./modules/health/health.routes.js";
+import type { StorageProvider } from "./modules/storage/storage.types.js";
+import type { FileInspectionLimits } from "./modules/uploads/file-inspector.js";
 
 export interface CreateAppOptions {
   corsOrigin: string;
@@ -29,6 +34,12 @@ export interface CreateAppOptions {
     isProduction: boolean;
     rateLimitWindowMs: number;
     rateLimitMax: number;
+  };
+  documents?: {
+    storage: StorageProvider;
+    limits: FileInspectionLimits;
+    signedUrlTtlSeconds: number;
+    uploadRateLimitMax: number;
   };
 }
 
@@ -100,6 +111,26 @@ export function createApp(options: CreateAppOptions): Express {
         rateLimitMax: options.auth.rateLimitMax,
       })
     );
+
+    if (options.documents) {
+      const documentsRepo = new DocumentsRepository(options.pool);
+      const documentsService = new DocumentsService(
+        documentsRepo,
+        options.documents.storage,
+        options.documents.limits,
+        options.documents.signedUrlTtlSeconds
+      );
+
+      app.use(
+        "/api/documents",
+        createDocumentsRouter({
+          documentsService,
+          requireAuth,
+          maxUploadBytes: options.documents.limits.maxUploadBytes,
+          uploadRateLimitMax: options.documents.uploadRateLimitMax,
+        })
+      );
+    }
   }
 
   app.use((_req, _res, next) => {
