@@ -9,12 +9,13 @@
 ## Page-Level Text & Table Extraction
 
 - With `pdfjs-dist` (`getTextContent()`), group `TextItem`s by rounded `y` coordinate (within a small tolerance like `2-3pt`) from top to bottom, then sort by `x` left to right.
-- Detect wide horizontal gaps between `x` spans on the same line to separate table columns cleanly (` | ` or tab) instead of gluing adjacent numbers together (`1200450` vs `1200 | 450`).
+- Detect wide horizontal gaps between `x` spans on the same line to separate table columns cleanly (`|` or tab) instead of gluing adjacent numbers together (`1200450` vs `1200 | 450`).
 - Record `pageNumber` (1-indexed) on every extracted page object immediately; never discard it before chunking.
 
 ## Scanned / Image-Only PDF Detection Heuristic
 
 After extracting all pages:
+
 - Compute `totalNonWhitespaceChars` and `pagesWithText` (pages having `>= 30` non-whitespace characters).
 - If `pageCount > 0` and (`totalNonWhitespaceChars < 50` OR `pagesWithText / pageCount < 0.2` with low average chars/page):
   - Treat as scanned/image-only PDF.

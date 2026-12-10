@@ -2,9 +2,9 @@
 
 ## Server vs. Client Decision Rule
 
-| Needs | Component Type | Examples in ViralLens |
-| :--- | :--- | :--- |
-| Fetch user session, initial document list, page shell | Server Component | `app/documents/page.tsx`, `app/layout.tsx` |
+| Needs                                                              | Component Type          | Examples in ViralLens                                         |
+| :----------------------------------------------------------------- | :---------------------- | :------------------------------------------------------------ |
+| Fetch user session, initial document list, page shell              | Server Component        | `app/documents/page.tsx`, `app/layout.tsx`                    |
 | File dropzone, upload progress, chat input, citation drawer toggle | Client Component (leaf) | `components/upload-dropzone.tsx`, `components/chat-panel.tsx` |
 
 ## Required Route Files

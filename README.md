@@ -2,7 +2,32 @@
 
 Grounded document intelligence platform built with Next.js App Router, Express + TypeScript, PostgreSQL (`pgvector`), and S3-compatible private object storage.
 
-> **Current Implementation Status**: Stage 8 (Hybrid Retrieval & Grounded RAG Answer Generation) is implemented on top of Stages 2–7. Full frontend chat workspace, citation highlighting in the PDF viewer, document replacement/deletion workflows, and Playwright E2E QA will follow in Stages 9–12.
+> **Current Implementation Status**: Stage 9 (Citation Verification, Multi-Format Evidence Viewer & Document Navigation) is implemented on top of Stages 2–8. Document replacement UX, complete deletion lifecycle, and deployment automation will follow in Stages 10–12.
+
+---
+
+## Citation Verification & Evidence Viewer (Stage 9)
+
+ViralLens binds every inline `[1]` citation to a server-verified record in PostgreSQL and navigates directly to the originating document version and source location inside the Next.js workspace (`/workspace`).
+
+### Server-Side Citation Verification & Safety Endpoints
+
+- `GET /api/citations/:id` — validates `citation.user_id = $authUserId`, verifies the full relational chain (`citations` -> `messages` -> `conversations` -> `document_chunks` -> `document_versions` -> `documents`), never silently rewrites historical citations to newer versions, and explicitly reports `isActiveVersion`, `isDeletedDocument`, and `versionStatusNote`.
+- `GET /api/messages/:messageId/citations` — returns owner-verified citations in ascending order for any conversation turn.
+- `POST /api/citations/verify` — checks chunk existence, user ownership, optional `documentId`/`versionId` consistency, active-version status (`requireActiveVersion`), and non-deleted status, rejecting fabricated or cross-tenant IDs.
+- `GET /api/documents/:id/preview?versionId=...` — returns structured extracted units, version active status badges, and safe preview metadata for the requested version (`404` for deleted or unauthorized documents).
+- `GET /api/documents/:id/content?versionId=...` — streams private binary files inline **only** for safe viewer formats (`pdf`, `png`, `jpeg`, `webp`, `tiff`) with `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'`, and `Cache-Control: private, no-store`. Rejects raw inline HTML/script streaming (`415 UNSUPPORTED_INLINE_PREVIEW`), forcing sanitized structured rendering in `/preview`.
+
+### Multi-Format Viewer Capabilities & Limitations
+
+| Format Group                                | Viewer Behavior & Source Navigation                                                   | Highlighting / Security Notes                                                                   |
+| :------------------------------------------ | :------------------------------------------------------------------------------------ | :---------------------------------------------------------------------------------------------- |
+| **PDF**                                     | Canvas page renderer (`pdfjs-dist` with local `/pdf.worker.min.mjs`), page +/- & zoom | Real coordinate overlay boxes when text items match; honest scanned-PDF fallback note otherwise |
+| **XLSX / CSV / ODS**                        | Sheet selector tabs + header-sticky spreadsheet grid                                  | Navigates to `sheetName` and highlights exact cited `rowStart..rowEnd` range                    |
+| **PPTX / ODP**                              | Slide deck viewer with prev/next slide controls                                       | Navigates to `slideNumber` and highlights matched text excerpt                                  |
+| **PNG / JPEG / WEBP / TIFF**                | Authenticated inline image preview + extracted OCR text card                          | Highlights OCR excerpt with confidence readout (TIFF displays OCR card cleanly)                 |
+| **Code (`js`, `ts`, `py`, etc.)**           | Deterministic React token syntax viewer with 1-based line numbers                     | Scrolls to and highlights exact `lineStart..lineEnd` range                                      |
+| **DOCX/ODT/RTF/TXT/MD/HTML/XML/JSON/Email** | Structured React text, table, and email envelope panels                               | Zero `dangerouslySetInnerHTML`; active HTML/scripts are stripped and rendered safely            |
 
 ---
 

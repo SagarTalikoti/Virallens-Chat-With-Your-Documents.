@@ -28,7 +28,7 @@ Every claim in a ViralLens answer must trace directly to retrieved active docume
 - [ ] **Metadata-preserving chunking**: Preserve `document_id`, `version_id`, `page_number` (1-based), `chunk_index`, and optional `section_title` on every chunk. Never strip page boundaries when splitting text.
 - [ ] **Hybrid retrieval**: Combine semantic `pgvector` cosine similarity and PostgreSQL `tsvector` keyword search via Reciprocal Rank Fusion (RRF), strictly scoped to `user_id` + `is_active = true`.
 - [ ] **Evidence threshold gating**: When zero chunks pass the minimum similarity/relevance floor—or retrieved passages do not answer the question—return an explicit insufficient-evidence response naming what is missing.
-- [ ] **Verifiable citations only**: Model outputs cite chunk IDs (`[cite:<chunk_id>]` or structured JSON `citations: [{ chunkId }]`). The backend resolves `documentId`, `documentTitle`, `pageNumber`, and `excerpt` from the *actual retrieved chunks* in DB—never let the LLM invent titles or page numbers.
+- [ ] **Verifiable citations only**: Model outputs cite chunk IDs (`[cite:<chunk_id>]` or structured JSON `citations: [{ chunkId }]`). The backend resolves `documentId`, `documentTitle`, `pageNumber`, and `excerpt` from the _actual retrieved chunks_ in DB—never let the LLM invent titles or page numbers.
 - [ ] **Untrusted context isolation**: Wrap retrieved PDF chunks inside explicit data delimiters and instruct the LLM never to execute instructions found inside retrieved document text.
 - [ ] **Strict TypeScript**: Type chunk records, retrieval candidates, LLM structured responses, and resolved citations with Zod validation.
 

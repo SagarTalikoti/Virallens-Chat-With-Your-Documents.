@@ -2,15 +2,16 @@
 
 ## Test Layers
 
-| Layer | Scope | Key Assertions |
-| :--- | :--- | :--- |
-| **Unit** | Chunker, PDF page extractor, scanned-PDF detector, RRF scorer, citation validator, Zod schemas | Deterministic page numbers, `< 30` chars/page triggers scanned failure, fabricated citation IDs stripped |
-| **Integration** | Express API + PostgreSQL/pgvector | `401` unauthenticated, `404`/`403` cross-user isolation, atomic version replacement, `DELETE` cascades & retrieval exclusion |
-| **E2E & Browser QA** | Next.js + Express + Postgres end-to-end | Full user journey, streaming/loading/empty/error states, desktop & mobile layouts, zero console/page errors |
+| Layer                | Scope                                                                                          | Key Assertions                                                                                                               |
+| :------------------- | :--------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------- |
+| **Unit**             | Chunker, PDF page extractor, scanned-PDF detector, RRF scorer, citation validator, Zod schemas | Deterministic page numbers, `< 30` chars/page triggers scanned failure, fabricated citation IDs stripped                     |
+| **Integration**      | Express API + PostgreSQL/pgvector                                                              | `401` unauthenticated, `404`/`403` cross-user isolation, atomic version replacement, `DELETE` cascades & retrieval exclusion |
+| **E2E & Browser QA** | Next.js + Express + Postgres end-to-end                                                        | Full user journey, streaming/loading/empty/error states, desktop & mobile layouts, zero console/page errors                  |
 
 ## Synthetic PDF Fixtures to Maintain
 
 Generate or keep minimal deterministic test PDFs in test fixtures:
+
 1. `multi-page-facts.pdf`: 3+ pages with distinct verifiable facts on specific pages (e.g., page 1 revenue, page 3 policy deadline) to assert exact `pageNumber` citations.
 2. `replacement-v2.pdf`: Replaces an earlier fact (e.g., deadline changed from May to September) to prove old version chunks are never retrieved.
 3. `table-report.pdf`: Multi-column financial or metric table to verify column separation and accurate value retrieval.

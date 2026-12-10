@@ -260,7 +260,7 @@ export class RagService {
       answer: finalAnswer.trim(),
       evidenceStatus: finalStatus,
       insufficientEvidence,
-      citations: verifiedCitations,
+      citations: persisted.citations,
       evidence: retrieval.response.evidence,
       limitations: [...new Set(combinedLimitations)],
       model: completion.model,

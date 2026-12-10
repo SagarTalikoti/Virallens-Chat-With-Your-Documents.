@@ -31,6 +31,7 @@ interface MessageDbRow {
 }
 
 interface CitationDbRow {
+  id: string;
   message_id: string;
   chunk_id: string;
   document_id: string;
@@ -105,7 +106,7 @@ export class RagRepository {
     promptInjectionDetected: boolean;
     retrievalMetadata: Record<string, unknown>;
     citations: readonly CitationReference[];
-  }): Promise<{ conversationId: string; messageId: string }> {
+  }): Promise<{ conversationId: string; messageId: string; citations: CitationReference[] }> {
     return withTransaction(this.pool, async (client) => {
       let resolvedConvId = input.conversationId;
       const docIds = [...new Set(input.selectedDocumentIds)];
@@ -166,8 +167,9 @@ export class RagRepository {
       );
       const messageId = assistantRes.rows[0]!.id;
 
+      const insertedCitations: CitationReference[] = [];
       for (const cite of input.citations) {
-        await client.query(
+        const citeRes = await client.query<{ id: string }>(
           `INSERT INTO citations (
              message_id,
              chunk_id,
@@ -181,7 +183,8 @@ export class RagRepository {
              source_label,
              score
            )
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11)`,
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11)
+           RETURNING id`,
           [
             messageId,
             cite.chunkId,
@@ -196,9 +199,13 @@ export class RagRepository {
             cite.score,
           ]
         );
+        insertedCitations.push({
+          ...cite,
+          citationId: citeRes.rows[0]!.id,
+        });
       }
 
-      return { conversationId: resolvedConvId, messageId };
+      return { conversationId: resolvedConvId, messageId, citations: insertedCitations };
     });
   }
 
@@ -235,6 +242,7 @@ export class RagRepository {
     if (msgIds.length > 0) {
       const citeRes = await this.pool.query<CitationDbRow>(
         `SELECT
+           c.id,
            c.message_id,
            c.chunk_id,
            c.document_id,
@@ -258,6 +266,7 @@ export class RagRepository {
       for (const row of citeRes.rows) {
         const list = citationMap.get(row.message_id) ?? [];
         list.push({
+          citationId: row.id,
           citationNumber: row.citation_number,
           chunkId: row.chunk_id,
           documentId: row.document_id,

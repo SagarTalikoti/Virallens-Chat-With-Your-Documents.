@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRef, useState, type DragEvent } from "react";
 import {
   ALLOWED_ACCEPT_ATTRIBUTE,
@@ -399,15 +400,23 @@ export function DocumentWorkspace({ initialDocuments }: { initialDocuments: Docu
                       </span>
 
                       {v.extractionStatus === "succeeded" ? (
-                        <button
-                          type="button"
-                          onClick={() => void handleInspect(doc)}
-                          disabled={inspectLoadingId === doc.id}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-line-subtle bg-surface-page px-2.5 py-1.5 text-xs font-medium text-ink-primary transition-colors hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
-                        >
-                          <Eye className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
-                          <span>{inspectLoadingId === doc.id ? "Loading..." : "Extracted"}</span>
-                        </button>
+                        <>
+                          <Link
+                            href={`/workspace?documentId=${encodeURIComponent(doc.id)}`}
+                            className="inline-flex items-center gap-1.5 rounded-md bg-brand-primary px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
+                          >
+                            <span>Open in Viewer</span>
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => void handleInspect(doc)}
+                            disabled={inspectLoadingId === doc.id}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-line-subtle bg-surface-page px-2.5 py-1.5 text-xs font-medium text-ink-primary transition-colors hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
+                          >
+                            <Eye className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
+                            <span>{inspectLoadingId === doc.id ? "Loading..." : "Extracted"}</span>
+                          </button>
+                        </>
                       ) : null}
 
                       {v.processingStage === "failed" && v.extractionStatus === "failed" ? (

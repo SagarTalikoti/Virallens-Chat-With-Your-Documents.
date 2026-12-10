@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { FileText, UserCheck } from "lucide-react";
 import { DocumentWorkspace } from "@/components/document-workspace";
@@ -16,16 +17,33 @@ export default async function DashboardPage() {
   const initialDocuments = await getServerDocuments();
 
   return (
-    <div className="min-h-screen bg-surface-page text-ink-primary">
+    <div className="min-h-screen overflow-x-hidden bg-surface-page text-ink-primary">
       <header className="border-b border-line-subtle bg-surface-page">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-md bg-brand-primary text-white">
-              <FileText className="h-4 w-4" aria-hidden="true" />
-            </div>
-            <span className="text-base font-semibold tracking-tight text-ink-primary">
-              ViralLens
-            </span>
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-6 sm:py-4">
+          <div className="flex flex-wrap items-center gap-3 sm:gap-6">
+            <Link href="/dashboard" className="flex items-center gap-2">
+              <div className="flex h-8 w-8 items-center justify-center rounded-md bg-brand-primary text-white">
+                <FileText className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <span className="text-base font-semibold tracking-tight text-ink-primary">
+                ViralLens
+              </span>
+            </Link>
+
+            <nav aria-label="Primary navigation" className="flex items-center gap-1">
+              <Link
+                href="/dashboard"
+                className="rounded-md bg-brand-tint px-2.5 py-1 text-xs font-medium text-brand-primary sm:px-3 sm:py-1.5 sm:text-sm"
+              >
+                Library
+              </Link>
+              <Link
+                href="/workspace"
+                className="rounded-md px-2.5 py-1 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-secondary hover:text-ink-primary sm:px-3 sm:py-1.5 sm:text-sm"
+              >
+                Evidence Workspace
+              </Link>
+            </nav>
           </div>
 
           <div className="flex items-center gap-4">

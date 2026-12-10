@@ -26,6 +26,7 @@ Never claim a feature or fix works based on reading code alone. Write targeted t
 ## Mandatory ViralLens Test Scenarios
 
 Every complete test suite for ViralLens must explicitly cover:
+
 - [ ] **Cross-user isolation**: User B cannot list, read, download, query in RAG, replace, or delete User A's documents.
 - [ ] **Document replacement**: Replacing a document creates a new active version and excludes superseded version chunks from retrieval and citations.
 - [ ] **Citation accuracy**: Returned citations point to the exact `documentId`, `documentTitle`, and `pageNumber` of the retrieved evidence chunk.

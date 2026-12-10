@@ -2,12 +2,12 @@
 
 ## Severity Definitions
 
-| Severity | Meaning | Merge / Sign-Off Gate |
-| :--- | :--- | :--- |
-| **Critical** | Tenant data leak, auth bypass, secret exposure, arbitrary file read/write, data corruption, broken core flow | Block until fixed and re-tested |
-| **High** | Missing active-version filter, hallucinated/unverified citations, missing validation, swallowed errors, missing mandatory tests | Block until fixed |
-| **Medium** | Duplicated logic, N+1 DB queries, oversized client component, missing `loading.tsx`/`error.tsx`, accessibility issue | Fix before merge unless explicitly waived |
-| **Low** | Naming clarity, minor formatting, non-blocking refactoring opportunity | Optional / quick cleanup |
+| Severity     | Meaning                                                                                                                         | Merge / Sign-Off Gate                     |
+| :----------- | :------------------------------------------------------------------------------------------------------------------------------ | :---------------------------------------- |
+| **Critical** | Tenant data leak, auth bypass, secret exposure, arbitrary file read/write, data corruption, broken core flow                    | Block until fixed and re-tested           |
+| **High**     | Missing active-version filter, hallucinated/unverified citations, missing validation, swallowed errors, missing mandatory tests | Block until fixed                         |
+| **Medium**   | Duplicated logic, N+1 DB queries, oversized client component, missing `loading.tsx`/`error.tsx`, accessibility issue            | Fix before merge unless explicitly waived |
+| **Low**      | Naming clarity, minor formatting, non-blocking refactoring opportunity                                                          | Optional / quick cleanup                  |
 
 ## ViralLens Red Flags Checklist
 

@@ -1,19 +1,35 @@
 import {
   ApiErrorEnvelopeSchema,
   AuthResponseSchema,
+  ConversationDetailResponseSchema,
+  ConversationListResponseSchema,
   DocumentListResponseSchema,
+  DocumentPreviewResponseSchema,
   DocumentUnitsResponseSchema,
   LogoutResponseSchema,
+  MessageCitationsResponseSchema,
+  RagAskResponseSchema,
   RetryExtractionResponseSchema,
+  RetrieveEvidenceResponseSchema,
   UploadDocumentResponseSchema,
+  VerifiedCitationDetailSchema,
   type AuthUser,
+  type ConversationDetailResponse,
+  type ConversationListResponse,
   type DocumentListQuery,
   type DocumentListResponse,
+  type DocumentPreviewResponse,
   type DocumentUnitsResponse,
   type LoginRequest,
+  type MessageCitationsResponse,
+  type RagAskRequest,
+  type RagAskResponse,
   type RegisterRequest,
+  type RetrievalQueryRequest,
+  type RetrieveEvidenceResponse,
   type RetryExtractionResponse,
   type UploadDocumentResponse,
+  type VerifiedCitationDetail,
 } from "@virallens/shared";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
@@ -249,6 +265,157 @@ export async function retryDocumentExtraction(
   const parsed = RetryExtractionResponseSchema.safeParse(json);
   if (!parsed.success) {
     throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected retry response.");
+  }
+  return parsed.data;
+}
+
+export function getDocumentInlineContentUrl(documentId: string, versionId?: string): string {
+  const base = `${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}/content`;
+  return versionId ? `${base}?versionId=${encodeURIComponent(versionId)}` : base;
+}
+
+export async function getDocumentPreview(
+  documentId: string,
+  versionId?: string
+): Promise<DocumentPreviewResponse> {
+  const qs = versionId ? `?versionId=${encodeURIComponent(versionId)}` : "";
+  const res = await fetch(
+    `${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}/preview${qs}`,
+    {
+      method: "GET",
+      credentials: "include",
+      cache: "no-store",
+    }
+  );
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  const json: unknown = await res.json();
+  const parsed = DocumentPreviewResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected document preview response.");
+  }
+  return parsed.data;
+}
+
+export async function getVerifiedCitationDetail(
+  citationId: string
+): Promise<VerifiedCitationDetail> {
+  const res = await fetch(`${API_BASE_URL}/api/citations/${encodeURIComponent(citationId)}`, {
+    method: "GET",
+    credentials: "include",
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  const json: unknown = await res.json();
+  const parsed = VerifiedCitationDetailSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected citation detail response.");
+  }
+  return parsed.data;
+}
+
+export async function getMessageCitations(messageId: string): Promise<MessageCitationsResponse> {
+  const res = await fetch(
+    `${API_BASE_URL}/api/messages/${encodeURIComponent(messageId)}/citations`,
+    {
+      method: "GET",
+      credentials: "include",
+      cache: "no-store",
+    }
+  );
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  const json: unknown = await res.json();
+  const parsed = MessageCitationsResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected message citations response.");
+  }
+  return parsed.data;
+}
+
+export async function retrieveRagEvidence(
+  input: RetrievalQueryRequest
+): Promise<RetrieveEvidenceResponse> {
+  const res = await fetch(`${API_BASE_URL}/api/rag/retrieve`, {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Requested-With": "ViralLens",
+    },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  const json: unknown = await res.json();
+  const parsed = RetrieveEvidenceResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected retrieval response.");
+  }
+  return parsed.data;
+}
+
+export async function askRagQuestion(input: RagAskRequest): Promise<RagAskResponse> {
+  const res = await fetch(`${API_BASE_URL}/api/rag/ask`, {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Requested-With": "ViralLens",
+    },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  const json: unknown = await res.json();
+  const parsed = RagAskResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected RAG answer response.");
+  }
+  return parsed.data;
+}
+
+export async function listConversations(): Promise<ConversationListResponse> {
+  const res = await fetch(`${API_BASE_URL}/api/conversations`, {
+    method: "GET",
+    credentials: "include",
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  const json: unknown = await res.json();
+  const parsed = ConversationListResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected conversations response.");
+  }
+  return parsed.data;
+}
+
+export async function getConversationDetail(
+  conversationId: string
+): Promise<ConversationDetailResponse> {
+  const res = await fetch(
+    `${API_BASE_URL}/api/conversations/${encodeURIComponent(conversationId)}`,
+    {
+      method: "GET",
+      credentials: "include",
+      cache: "no-store",
+    }
+  );
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  const json: unknown = await res.json();
+  const parsed = ConversationDetailResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected conversation detail response.");
   }
   return parsed.data;
 }

@@ -47,7 +47,7 @@ See [Express Architecture & Middleware Reference](./references/express-architect
 
 - **Swallowed async errors**: In Express 4 without a wrapper or `next(err)`, an async rejection hangs the request or crashes the process.
 - **Fat route handlers**: Mixing multipart parsing, SQL queries, OpenAI calls, and response formatting in one route handler makes testing and reuse impossible.
-- **Wrong middleware order**: Registering the error handler *before* routes, or logging after `res.json` without capturing `finish` status/duration.
+- **Wrong middleware order**: Registering the error handler _before_ routes, or logging after `res.json` without capturing `finish` status/duration.
 - **Silent partial failures**: Returning `200 OK` when downstream storage or indexing failed without recording status or rolling back.
 
 ## Official Documentation

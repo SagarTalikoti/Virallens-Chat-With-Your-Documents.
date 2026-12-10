@@ -22,6 +22,7 @@
 ## 4. Deletion Verification
 
 On `DELETE /api/documents/:id`:
+
 1. Verify ownership (`user_id = req.user.id`).
 2. Delete or mark deleted atomically in PostgreSQL (cascading `document_versions` and `document_chunks`), and delete all version objects from private storage (handle already-missing objects idempotently; retry/log orphaned object cleanup on transient storage errors).
 3. Verify subsequent `GET /api/documents/:id`, `GET /api/documents/:id/download`, and `POST /api/chat` return `404` / zero chunks from the deleted document.

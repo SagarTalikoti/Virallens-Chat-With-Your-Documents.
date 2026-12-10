@@ -2,19 +2,19 @@
 
 ## Color Tokens
 
-| Role | Token / Value | Usage |
-| :--- | :--- | :--- |
-| Canvas | `#FFFFFF` (`bg-white`) | Primary application background |
-| Subtle surface | `#F8FAFC` (`bg-slate-50`) | Sidebar, table headers, citation quote blocks, hover rows |
-| Border | `#E2E8F0` (`border-slate-200`) | Hairline dividers, inputs, containers |
-| Strong border | `#CBD5E1` (`border-slate-300`) | Input hover/active borders |
-| Text primary | `#0F172A` (`text-slate-900`) | Headings, primary copy, active labels |
-| Text secondary | `#475569` (`text-slate-600`) | Metadata, descriptions, timestamps |
-| Text muted | `#64748B` (`text-slate-500`) | Captions, placeholders (ensure >= 4.5:1 on white) |
-| Primary accent | `#2563EB` (`bg-blue-600` / `text-blue-600`) | Primary CTA, active tab, citation pills, focus ring |
-| Accent hover | `#1D4ED8` (`hover:bg-blue-700`) | Primary CTA hover |
-| Accent tint | `#EFF6FF` (`bg-blue-50`) | Selected document row, active citation highlight |
-| Semantic status | `emerald-700`/`emerald-50`, `amber-700`/`amber-50`, `red-700`/`red-50` | Indexed, processing, and error badges only |
+| Role            | Token / Value                                                          | Usage                                                     |
+| :-------------- | :--------------------------------------------------------------------- | :-------------------------------------------------------- |
+| Canvas          | `#FFFFFF` (`bg-white`)                                                 | Primary application background                            |
+| Subtle surface  | `#F8FAFC` (`bg-slate-50`)                                              | Sidebar, table headers, citation quote blocks, hover rows |
+| Border          | `#E2E8F0` (`border-slate-200`)                                         | Hairline dividers, inputs, containers                     |
+| Strong border   | `#CBD5E1` (`border-slate-300`)                                         | Input hover/active borders                                |
+| Text primary    | `#0F172A` (`text-slate-900`)                                           | Headings, primary copy, active labels                     |
+| Text secondary  | `#475569` (`text-slate-600`)                                           | Metadata, descriptions, timestamps                        |
+| Text muted      | `#64748B` (`text-slate-500`)                                           | Captions, placeholders (ensure >= 4.5:1 on white)         |
+| Primary accent  | `#2563EB` (`bg-blue-600` / `text-blue-600`)                            | Primary CTA, active tab, citation pills, focus ring       |
+| Accent hover    | `#1D4ED8` (`hover:bg-blue-700`)                                        | Primary CTA hover                                         |
+| Accent tint     | `#EFF6FF` (`bg-blue-50`)                                               | Selected document row, active citation highlight          |
+| Semantic status | `emerald-700`/`emerald-50`, `amber-700`/`amber-50`, `red-700`/`red-50` | Indexed, processing, and error badges only                |
 
 ## Typography & Spacing
 

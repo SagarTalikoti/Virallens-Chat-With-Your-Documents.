@@ -49,6 +49,7 @@ export const RetrievedEvidenceChunkSchema = z.object({
 });
 
 export const CitationReferenceSchema = z.object({
+  citationId: z.string().uuid().optional(),
   citationNumber: z.number().int().min(1),
   chunkId: z.string().uuid(),
   documentId: z.string().uuid(),

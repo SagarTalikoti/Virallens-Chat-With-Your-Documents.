@@ -3,6 +3,7 @@
 ## Startup Environment Validation Contract
 
 Validate at entrypoint before binding ports:
+
 - Database: `DATABASE_URL` (valid postgres URL)
 - Auth: `JWT_SECRET` (minimum 32 chars in production), `TOKEN_EXPIRES_IN`
 - AI / Embeddings: `LLM_API_KEY` / provider keys, embedding model & dimension config
@@ -34,6 +35,7 @@ Do not leak connection strings, hostnames, or stack traces in health check JSON 
 ## Deployment Runbook Requirements
 
 Every deployment README/doc should accurately list:
+
 1. Prerequisites (Node version, PostgreSQL 16+ with `pgvector`, storage).
 2. Required environment variables (matching `.env.example` 1:1).
 3. Exact migration command and order (migrate before starting/promoting new app revision).

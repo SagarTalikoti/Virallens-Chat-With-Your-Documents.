@@ -16,6 +16,9 @@ import { createRequireAuthMiddleware } from "./middleware/require-auth.js";
 import { AuthRepository } from "./modules/auth/auth.repo.js";
 import { createAuthRouter } from "./modules/auth/auth.routes.js";
 import { AuthService } from "./modules/auth/auth.service.js";
+import { CitationsRepository } from "./modules/citations/citations.repo.js";
+import { createCitationsRouter } from "./modules/citations/citations.routes.js";
+import { CitationsService } from "./modules/citations/citations.service.js";
 import { DocumentsRepository } from "./modules/documents/documents.repo.js";
 import { createDocumentsRouter } from "./modules/documents/documents.routes.js";
 import { DocumentsService } from "./modules/documents/documents.service.js";
@@ -152,6 +155,16 @@ export function createApp(options: CreateAppOptions): Express {
           requireAuth,
           maxUploadBytes: options.documents.limits.maxUploadBytes,
           uploadRateLimitMax: options.documents.uploadRateLimitMax,
+        })
+      );
+
+      const citationsRepo = new CitationsRepository(options.pool);
+      const citationsService = new CitationsService(citationsRepo, options.documents.storage);
+      app.use(
+        "/api",
+        createCitationsRouter({
+          citationsService,
+          requireAuth,
         })
       );
     }

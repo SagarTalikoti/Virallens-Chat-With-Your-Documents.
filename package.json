@@ -19,6 +19,7 @@
     "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,md,css,yml,yaml}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,js,mjs,json,md,css,yml,yaml}\"",
     "test": "pnpm -r --if-present test",
+    "test:e2e": "node e2e/stage9-citation-viewer.mjs",
     "db:migrate": "pnpm --filter @virallens/api db:migrate",
     "db:status": "pnpm --filter @virallens/api db:status",
     "infra:up": "docker compose up -d",
@@ -29,6 +30,7 @@
     "concurrently": "^9.1.2",
     "eslint": "^9.21.0",
     "eslint-config-prettier": "^10.0.1",
+    "playwright": "^1.65.2",
     "prettier": "^3.5.3",
     "typescript": "^5.8.2",
     "typescript-eslint": "^8.26.0"
