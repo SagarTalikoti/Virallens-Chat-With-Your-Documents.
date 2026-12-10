@@ -1,20 +1,19 @@
 import { parseEnv } from "./config/env.js";
-import { checkDatabaseHealth, createDatabasePool } from "./lib/db.js";
+import { createDatabasePool, verifyDatabaseConnection } from "./lib/db.js";
 import { createLogger } from "./lib/logger.js";
 
 async function main(): Promise<void> {
   const env = parseEnv();
   const logger = createLogger(env.LOG_LEVEL);
-  const pool = createDatabasePool(env.DATABASE_URL, env.PG_POOL_MAX);
+  const pool = createDatabasePool(env.DATABASE_URL, env.PG_POOL_MAX, logger);
 
-  const health = await checkDatabaseHealth(pool);
+  await verifyDatabaseConnection(pool);
   logger.info(
     {
       pollIntervalMs: env.WORKER_POLL_INTERVAL_MS,
       concurrency: env.WORKER_CONCURRENCY,
-      dbHealth: health,
     },
-    "ViralLens ingestion worker initialized (job loop activates in Stage 6)"
+    "ViralLens worker verified PostgreSQL + pgvector (job loop activates in Stage 6)"
   );
 
   let stopping = false;

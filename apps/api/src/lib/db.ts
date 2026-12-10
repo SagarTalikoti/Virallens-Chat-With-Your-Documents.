@@ -1,17 +1,44 @@
-import { Pool } from "pg";
+import { Pool, type PoolClient } from "pg";
+import type pino from "pino";
 
 export interface DatabaseHealth {
   postgres: "up" | "down";
   pgvector: "up" | "down";
 }
 
-export function createDatabasePool(connectionString: string, max: number): Pool {
-  return new Pool({
+export function createDatabasePool(
+  connectionString: string,
+  max: number,
+  logger?: pino.Logger
+): Pool {
+  const pool = new Pool({
     connectionString,
     max,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 5_000,
   });
+
+  pool.on("error", (err) => {
+    if (logger) {
+      logger.error({ err }, "Unexpected PostgreSQL idle client error");
+    } else {
+      console.error("Unexpected PostgreSQL idle client error:", err);
+    }
+  });
+
+  return pool;
+}
+
+export async function verifyDatabaseConnection(pool: Pool): Promise<void> {
+  const health = await checkDatabaseHealth(pool);
+  if (health.postgres !== "up") {
+    throw new Error("PostgreSQL connection validation failed: unable to execute SELECT 1.");
+  }
+  if (health.pgvector !== "up") {
+    throw new Error(
+      "PostgreSQL pgvector extension is not installed. Run migrations or CREATE EXTENSION vector."
+    );
+  }
 }
 
 export async function checkDatabaseHealth(pool: Pool): Promise<DatabaseHealth> {
@@ -30,5 +57,27 @@ export async function checkDatabaseHealth(pool: Pool): Promise<DatabaseHealth> {
       postgres: "down",
       pgvector: "down",
     };
+  }
+}
+
+export async function withTransaction<T>(
+  pool: Pool,
+  fn: (client: PoolClient) => Promise<T>
+): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await fn(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    try {
+      await client.query("ROLLBACK");
+    } catch (rollbackError) {
+      console.error("Failed to rollback PostgreSQL transaction:", rollbackError);
+    }
+    throw error;
+  } finally {
+    client.release();
   }
 }

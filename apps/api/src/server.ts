@@ -1,12 +1,15 @@
 import { createApp } from "./app.js";
 import { parseEnv } from "./config/env.js";
-import { checkDatabaseHealth, createDatabasePool } from "./lib/db.js";
+import { checkDatabaseHealth, createDatabasePool, verifyDatabaseConnection } from "./lib/db.js";
 import { createLogger } from "./lib/logger.js";
 
-function main(): void {
+async function main(): Promise<void> {
   const env = parseEnv();
   const logger = createLogger(env.LOG_LEVEL);
-  const pool = createDatabasePool(env.DATABASE_URL, env.PG_POOL_MAX);
+  const pool = createDatabasePool(env.DATABASE_URL, env.PG_POOL_MAX, logger);
+
+  await verifyDatabaseConnection(pool);
+  logger.info("PostgreSQL connection and pgvector extension verified");
 
   const app = createApp({
     corsOrigin: env.CORS_ORIGIN,
@@ -50,9 +53,7 @@ function main(): void {
   process.on("SIGINT", () => shutdown("SIGINT"));
 }
 
-try {
-  main();
-} catch (err: unknown) {
+main().catch((err: unknown) => {
   console.error("Failed to start ViralLens API server:", err);
   process.exit(1);
-}
+});

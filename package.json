@@ -19,6 +19,8 @@
     "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,md,css,yml,yaml}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,js,mjs,json,md,css,yml,yaml}\"",
     "test": "pnpm -r --if-present test",
+    "db:migrate": "pnpm --filter @virallens/api db:migrate",
+    "db:status": "pnpm --filter @virallens/api db:status",
     "infra:up": "docker compose up -d",
     "infra:down": "docker compose down"
   },
