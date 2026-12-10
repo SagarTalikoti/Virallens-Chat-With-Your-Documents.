@@ -24,9 +24,9 @@ pids/
 *.pid
 
 # Local storage / temp uploads
-tmp/
-uploads/
-storage/
+/tmp/
+/uploads/
+/storage/
 
 # Test & coverage artifacts
 coverage/
