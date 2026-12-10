@@ -4,7 +4,7 @@ import { FileText, UserCheck } from "lucide-react";
 import { DocumentWorkspace } from "@/components/document-workspace";
 import { LogoutButton } from "@/components/logout-button";
 import { getServerSessionUser } from "@/lib/server-auth";
-import { getServerDocuments } from "@/lib/server-documents";
+import { getServerDeletionJobs, getServerDocuments } from "@/lib/server-documents";
 
 export const dynamic = "force-dynamic";
 
@@ -14,7 +14,10 @@ export default async function DashboardPage() {
     redirect("/login");
   }
 
-  const initialDocuments = await getServerDocuments();
+  const [initialDocuments, initialDeletionJobs] = await Promise.all([
+    getServerDocuments(),
+    getServerDeletionJobs(),
+  ]);
 
   return (
     <div className="min-h-screen overflow-x-hidden bg-surface-page text-ink-primary">
@@ -70,7 +73,10 @@ export default async function DashboardPage() {
             </div>
           </div>
 
-          <DocumentWorkspace initialDocuments={initialDocuments} />
+          <DocumentWorkspace
+            initialDocuments={initialDocuments}
+            initialDeletionJobs={initialDeletionJobs}
+          />
         </div>
       </main>
     </div>

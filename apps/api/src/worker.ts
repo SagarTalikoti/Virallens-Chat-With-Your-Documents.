@@ -2,6 +2,8 @@ import { parseEnv } from "./config/env.js";
 import { createDatabasePool, verifyDatabaseConnection } from "./lib/db.js";
 import { createLogger } from "./lib/logger.js";
 import { DocumentChunkerService } from "./modules/chunking/chunker.service.js";
+import { DeletionRepository } from "./modules/deletion/deletion.repo.js";
+import { DeletionWorkerService } from "./modules/deletion/deletion-worker.service.js";
 import { createEmbeddingProviderFromEnv } from "./modules/embeddings/embedding-provider.factory.js";
 import { IndexingRepository } from "./modules/indexing/indexing.repo.js";
 import { DocumentIndexingService } from "./modules/indexing/indexing.service.js";
@@ -61,11 +63,15 @@ async function main(): Promise<void> {
     indexingService,
   });
 
-  await worker.recoverStaleJobs(300);
+  const deletionRepo = new DeletionRepository(pool);
+  const deletionWorker = new DeletionWorkerService(deletionRepo, storage, logger);
+
+  await Promise.all([worker.recoverStaleJobs(300), deletionWorker.recoverStaleJobs(300)]);
 
   logger.info(
     {
       workerId: worker.workerId,
+      deletionWorkerId: deletionWorker.workerId,
       pollIntervalMs: env.WORKER_POLL_INTERVAL_MS,
       concurrency: env.WORKER_CONCURRENCY,
       ocrEnabled: env.OCR_ENABLED,
@@ -74,7 +80,7 @@ async function main(): Promise<void> {
       embeddingDimensions: embeddingProvider.dimensions,
       supportedFormats: registry.listSupportedFormats().length,
     },
-    "ViralLens extraction and indexing worker running"
+    "ViralLens extraction, indexing, and lifecycle deletion worker running"
   );
 
   let stopping = false;
@@ -85,6 +91,11 @@ async function main(): Promise<void> {
     while (!stopping && activeCount < env.WORKER_CONCURRENCY) {
       activeCount += 1;
       try {
+        // Process cleanup deletions first so quarantined files are removed promptly
+        const deleted = await deletionWorker.processNextJob();
+        if (deleted) {
+          continue;
+        }
         const processed = await worker.processNextJob();
         if (!processed) {
           break;

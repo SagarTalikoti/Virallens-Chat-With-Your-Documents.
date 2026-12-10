@@ -244,7 +244,7 @@ ViralLens uses **PostgreSQL 16** with the **`pgvector`** extension (`vector(1536
 
 ## Running & Inspecting Migrations
 
-Migrations live in `apps/api/migrations/` (`0001_*.sql` through `0009_*.sql`) and are executed in deterministic version order under a PostgreSQL advisory lock (`pg_advisory_lock`).
+Migrations live in `apps/api/migrations/` (`0001_*.sql` through `0010_*.sql`) and are executed in deterministic version order under a PostgreSQL advisory lock (`pg_advisory_lock`).
 
 - **Apply all pending migrations**:
   ```bash
@@ -295,3 +295,22 @@ RUN_DB_TESTS=1 pnpm --filter @virallens/api test
 2. **Fixed `vector(1536)` Column**: Aligns with standard 1536-dim hosted embedding models (`text-embedding-3-small`) so HNSW indexing works cleanly. _Trade-off_: switching to a different embedding dimension later requires an explicit forward migration to re-dimension and re-embed active chunks.
 3. **PostgreSQL Job Queue vs. Redis/BullMQ**: `processing_jobs` and `deletion_jobs` use `FOR UPDATE SKIP LOCKED` in Postgres. _Trade-off_: avoids extra Redis infrastructure and keeps job creation atomic with version writes; sufficient for moderate document ingestion throughput.
 4. **HNSW Filtered Recall**: Filtering an HNSW index by `user_id` and `is_active = true` can under-fetch when a user owns a small fraction of total chunks. _Trade-off_: mitigated in Stage 8 retrieval via larger candidate limits per branch and `hnsw.iterative_scan` where supported.
+
+---
+
+## Document Lifecycle: Versioning, Replacement & Deletion (Stage 10)
+
+### Document Replacement & Version History
+
+- **`POST /api/documents/:id/replace`**: Acquires a `SELECT ... FOR UPDATE` row lock on `documents`, verifies ownership and `deleted_at IS NULL`, uploads the replacement file under a new immutable `version_id` object key, allocates `version_number = MAX(version_number) + 1` (`is_active = false`), and enqueues a new `processing_jobs` entry.
+- **Uninterrupted Active Version**: While the replacement version extracts, chunks, and generates embeddings, the prior active version remains `is_active = true` and serves RAG retrieval, previews, and downloads. If extraction or embedding fails, the failed version stays `is_active = false` and can be retried via `POST /api/documents/:id/versions/:versionId/retry`.
+- **Atomic Swap & Concurrency Protection**: `verifyAndActivateVersion` locks `documents` `FOR UPDATE`, verifies every chunk has completed embeddings matching the active provider/model/dimensions, atomically flips `is_active` and `documents.active_version_id`, and refuses to let a slower earlier version overwrite a newer already-active version.
+- **Historical Citation Stability**: Superseded versions remain preserved (`GET /api/documents/:id/versions`, `GET /api/documents/:id/download?versionId=...`) so historical conversation citations continue to reference and preview their exact source version.
+
+### Durable Deletion & Data Retention Policy
+
+Because PostgreSQL and external S3/R2 storage cannot participate in a single 2PC transaction, ViralLens implements a two-phase durable deletion workflow:
+
+1. **Immediate Quarantine (`DELETE /api/documents/:id`)**: Under a `FOR UPDATE` transaction lock, ViralLens immediately sets `documents.deleted_at = NOW()`, clears `active_version_id`, sets `is_active = false` on all versions, cancels any pending/processing ingestion jobs, and records a single `deletion_jobs` entry (`idx_deletion_jobs_active_document` prevents duplicate active jobs) holding all version `storage_keys`. Returns `202 Accepted` while cleanup is pending. All read, download, signed-URL, preview, citation-verification, and RAG retrieval endpoints immediately reject access (`404`).
+2. **Verified Object Storage & Database Cleanup (`DeletionWorkerService`)**: The background worker claims pending deletion jobs with `FOR UPDATE SKIP LOCKED`, deletes every version object key from private object storage (treating missing keys/`404` idempotently), and—only after all objects are removed—executes a transaction that scrubs deleted document IDs from `conversations.selected_document_ids`, hard-deletes the `documents` row (`ON DELETE CASCADE` removes `document_versions`, `document_extracted_units`, `document_chunks` including embeddings and `tsv`, `processing_jobs`, `citations` referencing those chunks, and single-document conversations), and marks `deletion_jobs.status = 'completed'`.
+3. **Failure Recovery & Audit Visibility**: Transient storage errors preserve remaining object keys and reschedule with exponential backoff (up to `max_attempts`, recoverable on worker restart via `recoverStaleJobs`). Users can monitor cleanup state and retry failed jobs via `GET /api/documents/deletions`, `GET /api/documents/deletions/:jobId`, and `POST /api/documents/deletions/:jobId/retry`.

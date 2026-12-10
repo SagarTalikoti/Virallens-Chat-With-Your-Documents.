@@ -100,6 +100,7 @@ export function RagWorkspace({
 }: RagWorkspaceProps) {
   const readyDocs = initialDocuments.filter(
     (d) =>
+      d.activeVersion?.processingStage === "ready" ||
       d.latestVersion.processingStage === "ready" ||
       d.latestVersion.extractionStatus === "succeeded"
   );
@@ -348,8 +349,14 @@ export function RagWorkspace({
             <option value="__ALL__">All ready documents ({readyDocs.length})</option>
             {initialDocuments.map((doc) => (
               <option key={doc.id} value={doc.id}>
-                {doc.title} ({doc.latestVersion.detectedFormat.toUpperCase()} · v
-                {doc.latestVersion.versionNumber})
+                {doc.title} (
+                {doc.activeVersion?.detectedFormat.toUpperCase() ??
+                  doc.latestVersion.detectedFormat.toUpperCase()}{" "}
+                ·
+                {doc.activeVersion
+                  ? `Active v${doc.activeVersion.versionNumber}`
+                  : `v${doc.latestVersion.versionNumber}`}
+                )
               </option>
             ))}
           </select>
@@ -483,7 +490,7 @@ export function RagWorkspace({
               </div>
 
               <a
-                href={getDocumentDownloadEndpoint(preview.documentId)}
+                href={getDocumentDownloadEndpoint(preview.documentId, preview.versionId)}
                 className="inline-flex items-center gap-1 rounded border border-line-subtle px-2 py-1 text-[11px] font-medium text-ink-primary hover:bg-surface-secondary"
               >
                 <Download className="h-3 w-3" aria-hidden="true" />

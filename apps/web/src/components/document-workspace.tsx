@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import {
   ALLOWED_ACCEPT_ATTRIBUTE,
   ALLOWED_EXTENSIONS,
@@ -9,33 +9,45 @@ import {
   FORMAT_CATEGORIES,
   FORMAT_CATEGORY_LABELS,
   PROCESSING_STAGE_LABELS,
+  type DeletionJobSummary,
   type DocumentListItem,
   type DocumentUnitsResponse,
+  type DocumentVersionSummary,
   type FormatCategory,
 } from "@virallens/shared";
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   Download,
   Eye,
   FileCode2,
   FileSpreadsheet,
   FileText,
+  History,
   Image as ImageIcon,
   Loader2,
   Mail,
   Presentation,
+  RefreshCw,
   RotateCcw,
   Search,
+  Trash2,
   Upload,
   X,
 } from "lucide-react";
 import {
   ApiRequestError,
+  deleteDocument,
   getDocumentDownloadEndpoint,
   getDocumentExtractedUnits,
+  getDocumentVersions,
+  listDeletionJobs,
   listDocuments,
+  replaceDocumentWithProgress,
+  retryDeletionJob,
   retryDocumentExtraction,
+  retryDocumentVersion,
   uploadDocumentWithProgress,
 } from "@/lib/api-client";
 
@@ -56,6 +68,10 @@ function formatDate(iso: string): string {
   });
 }
 
+function isStageInFlight(stage: DocumentVersionSummary["processingStage"]): boolean {
+  return stage !== "ready" && stage !== "failed";
+}
+
 function CategoryIcon({ category }: { category: FormatCategory }) {
   switch (category) {
     case "spreadsheet":
@@ -74,9 +90,19 @@ function CategoryIcon({ category }: { category: FormatCategory }) {
   }
 }
 
-export function DocumentWorkspace({ initialDocuments }: { initialDocuments: DocumentListItem[] }) {
+export function DocumentWorkspace({
+  initialDocuments,
+  initialDeletionJobs = [],
+}: {
+  initialDocuments: DocumentListItem[];
+  initialDeletionJobs?: DeletionJobSummary[];
+}) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const replaceInputRef = useRef<HTMLInputElement | null>(null);
+  const replaceTargetDocRef = useRef<DocumentListItem | null>(null);
+
   const [documents, setDocuments] = useState<DocumentListItem[]>(initialDocuments);
+  const [deletionJobs, setDeletionJobs] = useState<DeletionJobSummary[]>(initialDeletionJobs);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState<FormatCategory | "">("");
   const [loadingList, setLoadingList] = useState(false);
@@ -86,29 +112,74 @@ export function DocumentWorkspace({ initialDocuments }: { initialDocuments: Docu
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
+
+  const [replacingDocId, setReplacingDocId] = useState<string | null>(null);
+  const [replaceProgress, setReplaceProgress] = useState(0);
+
   const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [retryingDeletionId, setRetryingDeletionId] = useState<string | null>(null);
+
+  const [expandedHistoryDocId, setExpandedHistoryDocId] = useState<string | null>(null);
+  const [historyLoadingDocId, setHistoryLoadingDocId] = useState<string | null>(null);
+  const [versionHistoryMap, setVersionHistoryMap] = useState<
+    Record<string, DocumentVersionSummary[]>
+  >({});
+
+  const [deleteConfirmDoc, setDeleteConfirmDoc] = useState<DocumentListItem | null>(null);
+  const [deletingDocId, setDeletingDocId] = useState<string | null>(null);
+
   const [inspectedDoc, setInspectedDoc] = useState<{
     title: string;
     data: DocumentUnitsResponse;
   } | null>(null);
   const [inspectLoadingId, setInspectLoadingId] = useState<string | null>(null);
 
-  async function refreshList(nextSearch: string, nextCategory: FormatCategory | "") {
-    setLoadingList(true);
+  const hasPendingWork =
+    documents.some((d) => isStageInFlight(d.latestVersion.processingStage)) ||
+    deletionJobs.some((j) => j.status === "pending" || j.status === "processing");
+
+  async function refreshList(nextSearch: string, nextCategory: FormatCategory | "", quiet = false) {
+    if (!quiet) {
+      setLoadingList(true);
+    }
     try {
-      const res = await listDocuments({
-        search: nextSearch.trim() || undefined,
-        category: nextCategory || undefined,
-      });
-      setDocuments(res.documents);
+      const [docsRes, delRes] = await Promise.all([
+        listDocuments({
+          search: nextSearch.trim() || undefined,
+          category: nextCategory || undefined,
+        }),
+        listDeletionJobs(),
+      ]);
+      setDocuments(docsRes.documents);
+      setDeletionJobs(delRes.jobs);
     } catch (err) {
-      if (err instanceof ApiRequestError) {
+      if (!quiet && err instanceof ApiRequestError) {
         setUploadError(err.message);
       }
     } finally {
-      setLoadingList(false);
+      if (!quiet) {
+        setLoadingList(false);
+      }
     }
   }
+
+  useEffect(() => {
+    if (!hasPendingWork) return;
+    const timer = setInterval(() => {
+      void refreshList(search, category, true);
+      if (expandedHistoryDocId) {
+        void getDocumentVersions(expandedHistoryDocId)
+          .then((res) => {
+            setVersionHistoryMap((prev) => ({
+              ...prev,
+              [expandedHistoryDocId]: res.versions,
+            }));
+          })
+          .catch(() => undefined);
+      }
+    }, 2500);
+    return () => clearInterval(timer);
+  }, [hasPendingWork, search, category, expandedHistoryDocId]);
 
   function validateClientFile(file: File): string | null {
     if (file.size <= 0) {
@@ -147,7 +218,7 @@ export function DocumentWorkspace({ initialDocuments }: { initialDocuments: Docu
         onProgress: (pct) => setUploadProgress(pct),
       });
       setUploadSuccess(
-        `Uploaded "${res.document.originalFilename}" (${res.document.latestVersion.detectedFormat.toUpperCase()}) into private storage. Extraction is queued for the ingestion stage.`
+        `Uploaded "${res.document.originalFilename}" (${res.document.latestVersion.detectedFormat.toUpperCase()}) into private storage. Extraction & indexing queued.`
       );
       await refreshList(search, category);
     } catch (err) {
@@ -164,6 +235,45 @@ export function DocumentWorkspace({ initialDocuments }: { initialDocuments: Docu
     }
   }
 
+  async function handleFileReplace(doc: DocumentListItem, file: File) {
+    setUploadError(null);
+    setUploadSuccess(null);
+
+    const clientError = validateClientFile(file);
+    if (clientError) {
+      setUploadError(clientError);
+      return;
+    }
+
+    setReplacingDocId(doc.id);
+    setReplaceProgress(0);
+    try {
+      const res = await replaceDocumentWithProgress(doc.id, file, {
+        onProgress: (pct) => setReplaceProgress(pct),
+      });
+      setUploadSuccess(
+        `Queued replacement v${res.version.versionNumber} for "${doc.title}". Existing active version remains searchable until v${res.version.versionNumber} finishes indexing.`
+      );
+      await refreshList(search, category);
+      if (expandedHistoryDocId === doc.id) {
+        const hist = await getDocumentVersions(doc.id);
+        setVersionHistoryMap((prev) => ({ ...prev, [doc.id]: hist.versions }));
+      }
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        setUploadError(err.message);
+      } else {
+        setUploadError("Document replacement upload failed.");
+      }
+    } finally {
+      setReplacingDocId(null);
+      replaceTargetDocRef.current = null;
+      if (replaceInputRef.current) {
+        replaceInputRef.current.value = "";
+      }
+    }
+  }
+
   function onDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
     setDragging(false);
@@ -173,18 +283,89 @@ export function DocumentWorkspace({ initialDocuments }: { initialDocuments: Docu
     }
   }
 
-  async function handleRetry(docId: string) {
+  async function handleRetry(docId: string, versionId?: string) {
     setUploadError(null);
-    setRetryingId(docId);
+    setRetryingId(versionId ?? docId);
     try {
-      await retryDocumentExtraction(docId);
+      if (versionId) {
+        await retryDocumentVersion(docId, versionId);
+      } else {
+        await retryDocumentExtraction(docId);
+      }
       await refreshList(search, category);
+      if (expandedHistoryDocId === docId) {
+        const hist = await getDocumentVersions(docId);
+        setVersionHistoryMap((prev) => ({ ...prev, [docId]: hist.versions }));
+      }
     } catch (err) {
       if (err instanceof ApiRequestError) {
         setUploadError(err.message);
       }
     } finally {
       setRetryingId(null);
+    }
+  }
+
+  async function handleToggleHistory(docId: string) {
+    if (expandedHistoryDocId === docId) {
+      setExpandedHistoryDocId(null);
+      return;
+    }
+    setUploadError(null);
+    setExpandedHistoryDocId(docId);
+    setHistoryLoadingDocId(docId);
+    try {
+      const res = await getDocumentVersions(docId);
+      setVersionHistoryMap((prev) => ({ ...prev, [docId]: res.versions }));
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        setUploadError(err.message);
+      }
+    } finally {
+      setHistoryLoadingDocId(null);
+    }
+  }
+
+  async function handleConfirmDelete() {
+    if (!deleteConfirmDoc) return;
+    const targetDoc = deleteConfirmDoc;
+    setUploadError(null);
+    setUploadSuccess(null);
+    setDeletingDocId(targetDoc.id);
+    try {
+      const res = await deleteDocument(targetDoc.id);
+      setDeleteConfirmDoc(null);
+      if (expandedHistoryDocId === targetDoc.id) {
+        setExpandedHistoryDocId(null);
+      }
+      if (inspectedDoc && inspectedDoc.data.documentId === targetDoc.id) {
+        setInspectedDoc(null);
+      }
+      setUploadSuccess(res.message);
+      await refreshList(search, category);
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        setUploadError(err.message);
+      } else {
+        setUploadError("Failed to initiate document deletion.");
+      }
+    } finally {
+      setDeletingDocId(null);
+    }
+  }
+
+  async function handleRetryDeletionJob(jobId: string) {
+    setUploadError(null);
+    setRetryingDeletionId(jobId);
+    try {
+      await retryDeletionJob(jobId);
+      await refreshList(search, category);
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        setUploadError(err.message);
+      }
+    } finally {
+      setRetryingDeletionId(null);
     }
   }
 
@@ -205,6 +386,24 @@ export function DocumentWorkspace({ initialDocuments }: { initialDocuments: Docu
 
   return (
     <div className="space-y-8">
+      {/* Hidden input used by row-level Replace actions */}
+      <input
+        ref={replaceInputRef}
+        type="file"
+        accept={ALLOWED_ACCEPT_ATTRIBUTE}
+        disabled={replacingDocId !== null}
+        aria-label="Choose replacement file"
+        data-testid="replace-file-input"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          const target = replaceTargetDocRef.current;
+          if (file && target) {
+            void handleFileReplace(target, file);
+          }
+        }}
+        className="sr-only"
+      />
+
       {/* Upload Dropzone */}
       <section aria-labelledby="upload-heading" className="space-y-3">
         <div className="flex items-center justify-between">
@@ -367,78 +566,273 @@ export function DocumentWorkspace({ initialDocuments }: { initialDocuments: Docu
           ) : (
             <div className="divide-y divide-line-subtle">
               {documents.map((doc) => {
-                const v = doc.latestVersion;
+                const latest = doc.latestVersion;
+                const active = doc.activeVersion ?? (latest.isActive ? latest : null);
+                const hasPendingReplacement = active !== null && latest.id !== active.id;
+                const displayVersion = active ?? latest;
+                const isReplacingThis = replacingDocId === doc.id;
+                const isHistoryOpen = expandedHistoryDocId === doc.id;
+                const historyVersions = versionHistoryMap[doc.id] ?? [];
+
                 return (
-                  <div
-                    key={doc.id}
-                    className="flex flex-col justify-between gap-3 px-4 py-3.5 sm:flex-row sm:items-center"
-                  >
-                    <div className="flex min-w-0 items-start gap-3">
-                      <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line-subtle bg-surface-secondary">
-                        <CategoryIcon category={v.formatCategory} />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-ink-primary">{doc.title}</p>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-secondary tabular-nums">
-                          <span>{doc.originalFilename}</span>
-                          <span>·</span>
-                          <span className="uppercase">{v.detectedFormat}</span>
-                          <span>·</span>
-                          <span>{formatBytes(v.fileSizeBytes)}</span>
-                          <span>·</span>
-                          <span>v{v.versionNumber}</span>
-                          <span>·</span>
-                          <span>{formatDate(doc.createdAt)}</span>
+                  <div key={doc.id} data-testid={`document-row-${doc.id}`}>
+                    <div className="flex flex-col justify-between gap-3 px-4 py-3.5 lg:flex-row lg:items-center">
+                      <div className="flex min-w-0 items-start gap-3">
+                        <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line-subtle bg-surface-secondary">
+                          <CategoryIcon category={displayVersion.formatCategory} />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium text-ink-primary">
+                            {doc.title}
+                          </p>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-secondary tabular-nums">
+                            <span>{displayVersion.originalFilename ?? doc.originalFilename}</span>
+                            <span>·</span>
+                            <span className="uppercase">{displayVersion.detectedFormat}</span>
+                            <span>·</span>
+                            <span>{formatBytes(displayVersion.fileSizeBytes)}</span>
+                            <span>·</span>
+                            <span>
+                              {active
+                                ? `Active v${active.versionNumber}`
+                                : `v${latest.versionNumber}`}
+                            </span>
+                            {(doc.versionCount ?? 1) > 1 ? (
+                              <>
+                                <span>·</span>
+                                <span>{doc.versionCount} versions</span>
+                              </>
+                            ) : null}
+                            <span>·</span>
+                            <span>{formatDate(doc.createdAt)}</span>
+                          </div>
+
+                          {/* Replacement status alert when latest != active */}
+                          {hasPendingReplacement ? (
+                            <p
+                              data-testid={`replacement-status-${doc.id}`}
+                              className={`mt-1 text-xs ${
+                                latest.processingStage === "failed"
+                                  ? "text-status-warning"
+                                  : "text-brand-primary"
+                              }`}
+                            >
+                              {latest.processingStage === "failed"
+                                ? `Replacement v${latest.versionNumber} failed (${latest.errorMessage ?? "Processing error"}) — Active v${active.versionNumber} preserved.`
+                                : `Replacement v${latest.versionNumber}: ${PROCESSING_STAGE_LABELS[latest.processingStage]} (Active v${active.versionNumber} stays available).`}
+                            </p>
+                          ) : latest.processingStage === "failed" && latest.errorMessage ? (
+                            <p className="mt-1 text-xs text-status-error">{latest.errorMessage}</p>
+                          ) : null}
                         </div>
                       </div>
-                    </div>
 
-                    <div className="flex shrink-0 items-center gap-2">
-                      <span className="inline-flex items-center rounded-full border border-line-subtle bg-surface-secondary px-2.5 py-0.5 text-xs font-medium text-ink-secondary">
-                        {PROCESSING_STAGE_LABELS[v.processingStage]} · Extraction{" "}
-                        {v.extractionStatus}
-                      </span>
-
-                      {v.extractionStatus === "succeeded" ? (
-                        <>
-                          <Link
-                            href={`/workspace?documentId=${encodeURIComponent(doc.id)}`}
-                            className="inline-flex items-center gap-1.5 rounded-md bg-brand-primary px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
+                        {active ? (
+                          <span
+                            data-testid={`active-badge-${doc.id}`}
+                            className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-status-success"
                           >
-                            <span>Open in Viewer</span>
-                          </Link>
+                            <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                            Active v{active.versionNumber}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center rounded-full border border-line-subtle bg-surface-secondary px-2.5 py-0.5 text-xs font-medium text-ink-secondary">
+                            {PROCESSING_STAGE_LABELS[latest.processingStage]}
+                          </span>
+                        )}
+
+                        {active || latest.extractionStatus === "succeeded" ? (
+                          <>
+                            <Link
+                              href={`/workspace?documentId=${encodeURIComponent(doc.id)}`}
+                              className="inline-flex items-center gap-1.5 rounded-md bg-brand-primary px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
+                            >
+                              <span>Open in Viewer</span>
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={() => void handleInspect(doc)}
+                              disabled={inspectLoadingId === doc.id}
+                              className="inline-flex items-center gap-1.5 rounded-md border border-line-subtle bg-surface-page px-2.5 py-1.5 text-xs font-medium text-ink-primary transition-colors hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
+                            >
+                              <Eye className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
+                              <span>
+                                {inspectLoadingId === doc.id ? "Loading..." : "Extracted"}
+                              </span>
+                            </button>
+                          </>
+                        ) : null}
+
+                        {latest.processingStage === "failed" ? (
                           <button
                             type="button"
-                            onClick={() => void handleInspect(doc)}
-                            disabled={inspectLoadingId === doc.id}
-                            className="inline-flex items-center gap-1.5 rounded-md border border-line-subtle bg-surface-page px-2.5 py-1.5 text-xs font-medium text-ink-primary transition-colors hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
+                            onClick={() => void handleRetry(doc.id, latest.id)}
+                            disabled={retryingId === latest.id || retryingId === doc.id}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-line-subtle bg-surface-page px-2.5 py-1.5 text-xs font-medium text-brand-primary transition-colors hover:bg-brand-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
                           >
-                            <Eye className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
-                            <span>{inspectLoadingId === doc.id ? "Loading..." : "Extracted"}</span>
+                            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>
+                              {retryingId === latest.id
+                                ? "Retrying..."
+                                : `Retry v${latest.versionNumber}`}
+                            </span>
                           </button>
-                        </>
-                      ) : null}
+                        ) : null}
 
-                      {v.processingStage === "failed" && v.extractionStatus === "failed" ? (
                         <button
                           type="button"
-                          onClick={() => void handleRetry(doc.id)}
-                          disabled={retryingId === doc.id}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-line-subtle bg-surface-page px-2.5 py-1.5 text-xs font-medium text-brand-primary transition-colors hover:bg-brand-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
+                          data-testid={`replace-btn-${doc.id}`}
+                          disabled={replacingDocId !== null}
+                          onClick={() => {
+                            replaceTargetDocRef.current = doc;
+                            replaceInputRef.current?.click();
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-line-subtle bg-surface-page px-2.5 py-1.5 text-xs font-medium text-ink-primary transition-colors hover:bg-surface-secondary disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
                         >
-                          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>{retryingId === doc.id ? "Retrying..." : "Retry"}</span>
+                          {isReplacingThis ? (
+                            <Loader2
+                              className="h-3.5 w-3.5 animate-spin text-brand-primary"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <RefreshCw
+                              className="h-3.5 w-3.5 text-ink-secondary"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span>{isReplacingThis ? `${replaceProgress}%` : "Replace"}</span>
                         </button>
-                      ) : null}
 
-                      <a
-                        href={getDocumentDownloadEndpoint(doc.id)}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-line-subtle bg-surface-page px-2.5 py-1.5 text-xs font-medium text-ink-primary transition-colors hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
-                      >
-                        <Download className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
-                        <span>Download</span>
-                      </a>
+                        <button
+                          type="button"
+                          data-testid={`versions-btn-${doc.id}`}
+                          onClick={() => void handleToggleHistory(doc.id)}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-line-subtle bg-surface-page px-2.5 py-1.5 text-xs font-medium text-ink-primary transition-colors hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
+                        >
+                          <History className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
+                          <span>Versions ({doc.versionCount ?? 1})</span>
+                        </button>
+
+                        <a
+                          href={getDocumentDownloadEndpoint(doc.id, active?.id)}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-line-subtle bg-surface-page px-2.5 py-1.5 text-xs font-medium text-ink-primary transition-colors hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
+                        >
+                          <Download className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
+                          <span>Download</span>
+                        </a>
+
+                        <button
+                          type="button"
+                          data-testid={`delete-btn-${doc.id}`}
+                          onClick={() => setDeleteConfirmDoc(doc)}
+                          aria-label={`Delete ${doc.title}`}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-red-200 bg-surface-page px-2.5 py-1.5 text-xs font-medium text-status-error transition-colors hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-status-error focus-visible:ring-offset-2"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
                     </div>
+
+                    {/* Expandable Version History */}
+                    {isHistoryOpen ? (
+                      <div
+                        data-testid={`version-history-${doc.id}`}
+                        className="border-t border-line-subtle bg-surface-secondary px-4 py-3"
+                      >
+                        <div className="mb-2 flex items-center justify-between">
+                          <h3 className="text-xs font-semibold text-ink-primary">
+                            Version History — {doc.title}
+                          </h3>
+                          <button
+                            type="button"
+                            onClick={() => setExpandedHistoryDocId(null)}
+                            className="text-xs text-ink-secondary hover:text-ink-primary"
+                          >
+                            Close
+                          </button>
+                        </div>
+
+                        {historyLoadingDocId === doc.id ? (
+                          <div className="flex items-center gap-2 py-2 text-xs text-ink-secondary">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                            <span>Loading versions...</span>
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            {historyVersions.map((ver) => (
+                              <div
+                                key={ver.id}
+                                className="flex flex-col justify-between gap-2 rounded-md border border-line-subtle bg-surface-page px-3 py-2 text-xs sm:flex-row sm:items-center"
+                              >
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="font-semibold text-ink-primary">
+                                      v{ver.versionNumber}
+                                    </span>
+                                    <span className="truncate text-ink-secondary">
+                                      {ver.originalFilename ?? doc.originalFilename}
+                                    </span>
+                                    {ver.isActive ? (
+                                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-status-success">
+                                        Active
+                                      </span>
+                                    ) : ver.processingStage === "failed" ? (
+                                      <span className="rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-medium text-status-error">
+                                        Failed
+                                      </span>
+                                    ) : ver.processingStage === "ready" ? (
+                                      <span className="rounded-full bg-surface-secondary px-2 py-0.5 text-[11px] text-ink-secondary">
+                                        Superseded
+                                      </span>
+                                    ) : (
+                                      <span className="rounded-full bg-brand-tint px-2 py-0.5 text-[11px] font-medium text-brand-primary">
+                                        {PROCESSING_STAGE_LABELS[ver.processingStage]}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-[11px] text-ink-secondary tabular-nums">
+                                    {ver.detectedFormat.toUpperCase()} ·{" "}
+                                    {formatBytes(ver.fileSizeBytes)} · {ver.chunkCount} chunks ·{" "}
+                                    {formatDate(ver.createdAt)}
+                                  </p>
+                                  {ver.errorMessage ? (
+                                    <p className="text-[11px] text-status-error">
+                                      {ver.errorMessage}
+                                    </p>
+                                  ) : null}
+                                </div>
+
+                                <div className="flex shrink-0 items-center gap-2">
+                                  {ver.processingStage === "failed" ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleRetry(doc.id, ver.id)}
+                                      disabled={retryingId === ver.id}
+                                      className="inline-flex items-center gap-1 rounded border border-line-subtle px-2 py-1 text-[11px] font-medium text-brand-primary hover:bg-brand-tint"
+                                    >
+                                      <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                                      <span>Retry</span>
+                                    </button>
+                                  ) : null}
+                                  <a
+                                    href={getDocumentDownloadEndpoint(doc.id, ver.id)}
+                                    className="inline-flex items-center gap-1 rounded border border-line-subtle px-2 py-1 text-[11px] font-medium text-ink-primary hover:bg-surface-secondary"
+                                  >
+                                    <Download
+                                      className="h-3 w-3 text-ink-secondary"
+                                      aria-hidden="true"
+                                    />
+                                    <span>Download v{ver.versionNumber}</span>
+                                  </a>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ) : null}
                   </div>
                 );
               })}
@@ -447,6 +841,74 @@ export function DocumentWorkspace({ initialDocuments }: { initialDocuments: Docu
         </div>
       </section>
 
+      {/* Durable Deletion Cleanup Status */}
+      {deletionJobs.length > 0 ? (
+        <section
+          aria-labelledby="deletions-heading"
+          data-testid="deletion-jobs-section"
+          className="space-y-3"
+        >
+          <h2 id="deletions-heading" className="text-sm font-semibold text-ink-primary">
+            Deletion cleanup queue ({deletionJobs.length})
+          </h2>
+          <div className="divide-y divide-line-subtle overflow-hidden rounded-lg border border-line-subtle bg-surface-page">
+            {deletionJobs.map((job) => (
+              <div
+                key={job.id}
+                data-testid={`deletion-job-${job.id}`}
+                className="flex flex-col justify-between gap-2 px-4 py-3 text-xs sm:flex-row sm:items-center"
+              >
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-ink-primary">
+                      {job.documentTitle ?? "Deleted document"}
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                        job.status === "completed"
+                          ? "bg-emerald-50 text-status-success"
+                          : job.status === "failed"
+                            ? "bg-red-50 text-status-error"
+                            : "bg-amber-50 text-status-warning"
+                      }`}
+                    >
+                      {job.status === "completed"
+                        ? "Permanently deleted"
+                        : job.status === "failed"
+                          ? "Cleanup failed"
+                          : job.status === "processing"
+                            ? "Cleaning storage & DB..."
+                            : "Queued for cleanup"}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-ink-secondary tabular-nums">
+                    Attempts: {job.retryCount}/{job.maxAttempts} · Remaining objects:{" "}
+                    {job.remainingStorageObjects}
+                    {job.completedAt ? ` · Completed ${formatDate(job.completedAt)}` : ""}
+                  </p>
+                  {job.errorMessage ? (
+                    <p className="text-[11px] text-status-error">{job.errorMessage}</p>
+                  ) : null}
+                </div>
+
+                {job.status === "failed" ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleRetryDeletionJob(job.id)}
+                    disabled={retryingDeletionId === job.id}
+                    className="inline-flex items-center gap-1.5 self-start rounded-md border border-line-subtle bg-surface-page px-2.5 py-1.5 text-xs font-medium text-brand-primary hover:bg-brand-tint sm:self-center"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{retryingDeletionId === job.id ? "Retrying..." : "Retry cleanup"}</span>
+                  </button>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {/* Extracted Units Quick Drawer */}
       {inspectedDoc ? (
         <section
           aria-label="Extracted content preview"
@@ -487,6 +949,62 @@ export function DocumentWorkspace({ initialDocuments }: { initialDocuments: Docu
             ))}
           </div>
         </section>
+      ) : null}
+
+      {/* Permanent Deletion Confirmation Dialog */}
+      {deleteConfirmDoc ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-dialog-title"
+          data-testid="delete-confirm-dialog"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+        >
+          <div className="w-full max-w-md rounded-lg border border-line-subtle bg-surface-page p-5 shadow-lg">
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-red-50 text-status-error">
+                <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div className="space-y-2">
+                <h3 id="delete-dialog-title" className="text-sm font-semibold text-ink-primary">
+                  Permanently delete “{deleteConfirmDoc.title}”?
+                </h3>
+                <p className="text-xs leading-relaxed text-ink-secondary">
+                  This immediately removes the document from search, Q&amp;A, downloads, and
+                  previews. A durable background job will permanently remove all{" "}
+                  {deleteConfirmDoc.versionCount ?? 1} version(s) from private object storage, plus
+                  extracted units, vector embeddings, full-text indexes, and citations referencing
+                  this document.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deletingDocId !== null}
+                onClick={() => setDeleteConfirmDoc(null)}
+                className="rounded-md border border-line-subtle bg-surface-page px-3 py-1.5 text-xs font-medium text-ink-primary hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-delete-btn"
+                disabled={deletingDocId !== null}
+                onClick={() => void handleConfirmDelete()}
+                className="inline-flex items-center gap-1.5 rounded-md bg-status-error px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-status-error"
+              >
+                {deletingDocId ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>{deletingDocId ? "Deleting..." : "Delete permanently"}</span>
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
     </div>
   );

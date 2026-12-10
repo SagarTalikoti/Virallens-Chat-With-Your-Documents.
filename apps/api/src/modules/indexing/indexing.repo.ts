@@ -150,6 +150,14 @@ export class IndexingRepository {
     totalChunks: number;
   }> {
     return withTransaction(this.pool, async (client) => {
+      const docCheck = await client.query<{ deleted_at: Date | null }>(
+        `SELECT deleted_at FROM documents WHERE id = $1 AND user_id = $2 FOR SHARE`,
+        [input.documentId, input.userId]
+      );
+      if (docCheck.rows.length === 0 || docCheck.rows[0]!.deleted_at !== null) {
+        return { pendingChunks: [], reusedCompletedCount: 0, totalChunks: 0 };
+      }
+
       const existingRes = await client.query<PersistedChunkRow>(
         `SELECT id, chunk_index, content_hash, embedding_status, embedding_provider, embedding_model, embedding_dimensions
          FROM document_chunks
@@ -406,6 +414,74 @@ export class IndexingRepository {
         );
       }
 
+      const versionMetaRes = await client.query<{
+        version_number: number;
+        original_filename: string | null;
+      }>(
+        `SELECT version_number, original_filename
+         FROM document_versions
+         WHERE id = $1 AND document_id = $2 AND user_id = $3
+         FOR UPDATE`,
+        [input.versionId, input.documentId, input.userId]
+      );
+      const targetVersion = versionMetaRes.rows[0];
+      if (!targetVersion) {
+        return { activated: false };
+      }
+
+      const currentActiveRes = await client.query<{ id: string; version_number: number }>(
+        `SELECT id, version_number
+         FROM document_versions
+         WHERE document_id = $1 AND user_id = $2 AND is_active = true
+         LIMIT 1`,
+        [input.documentId, input.userId]
+      );
+      const currentActive = currentActiveRes.rows[0];
+      if (
+        currentActive &&
+        currentActive.id !== input.versionId &&
+        currentActive.version_number > targetVersion.version_number
+      ) {
+        // Newer version is already active; preserve ready state on this older version without demoting active version
+        await client.query(
+          `UPDATE document_versions
+           SET processing_stage = 'ready',
+               embedding_status = 'succeeded',
+               is_active = false,
+               ready_at = COALESCE(ready_at, NOW()),
+               processing_completed_at = NOW(),
+               error_message = NULL,
+               chunk_count = $4,
+               embedding_provider = $5,
+               embedding_model = $6,
+               embedding_dimensions = $7
+           WHERE id = $1 AND document_id = $2 AND user_id = $3`,
+          [
+            input.versionId,
+            input.documentId,
+            input.userId,
+            stats.total,
+            input.embeddingMeta.provider,
+            input.embeddingMeta.model,
+            input.embeddingMeta.dimensions,
+          ]
+        );
+
+        await client.query(
+          `UPDATE processing_jobs
+           SET status = 'completed',
+               locked_at = NULL,
+               locked_by = NULL,
+               completed_at = NOW(),
+               error_code = NULL,
+               error_message = 'Completed after newer version became active; kept in history.'
+           WHERE id = $1 AND user_id = $2`,
+          [input.jobId, input.userId]
+        );
+
+        return { activated: false };
+      }
+
       // Atomically swap active version only after all embeddings succeed
       await client.query(
         `UPDATE document_versions
@@ -440,9 +516,10 @@ export class IndexingRepository {
 
       await client.query(
         `UPDATE documents
-         SET active_version_id = $1
+         SET active_version_id = $1,
+             original_filename = COALESCE($4, original_filename)
          WHERE id = $2 AND user_id = $3`,
-        [input.versionId, input.documentId, input.userId]
+        [input.versionId, input.documentId, input.userId, targetVersion.original_filename]
       );
 
       await client.query(

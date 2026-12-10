@@ -31,6 +31,7 @@ export type ChunkEmbeddingStatus = z.infer<typeof ChunkEmbeddingStatusSchema>;
 export const DocumentVersionSummarySchema = z.object({
   id: z.string().uuid(),
   versionNumber: z.number().int().min(1),
+  originalFilename: z.string().nullable().optional(),
   fileExtension: z.string(),
   detectedFormat: z.string(),
   formatCategory: FormatCategorySchema,
@@ -61,6 +62,8 @@ export const DocumentListItemSchema = z.object({
   title: z.string(),
   originalFilename: z.string(),
   activeVersionId: z.string().uuid().nullable(),
+  activeVersion: DocumentVersionSummarySchema.nullable().optional(),
+  versionCount: z.number().int().min(1).optional().default(1),
   createdAt: z.string(),
   updatedAt: z.string(),
   latestVersion: DocumentVersionSummarySchema,
@@ -167,6 +170,56 @@ export const DocumentChunksResponseSchema = z.object({
   total: z.number().int().nonnegative(),
 });
 
+export const ReplaceDocumentResponseSchema = z.object({
+  document: DocumentListItemSchema,
+  version: DocumentVersionSummarySchema,
+  job: z.object({
+    id: z.string().uuid(),
+    status: z.enum(["pending", "processing", "completed", "failed"]),
+  }),
+});
+
+export const DocumentVersionsResponseSchema = z.object({
+  documentId: z.string().uuid(),
+  title: z.string(),
+  activeVersionId: z.string().uuid().nullable(),
+  versions: z.array(DocumentVersionSummarySchema),
+  total: z.number().int().nonnegative(),
+});
+
+export const DELETION_JOB_STATUSES = ["pending", "processing", "completed", "failed"] as const;
+export const DeletionJobStatusSchema = z.enum(DELETION_JOB_STATUSES);
+
+export const DeletionJobSummarySchema = z.object({
+  id: z.string().uuid(),
+  documentId: z.string().uuid().nullable(),
+  documentTitle: z.string().nullable(),
+  scope: z.enum(["document", "account"]),
+  status: DeletionJobStatusSchema,
+  retryCount: z.number().int().nonnegative(),
+  maxAttempts: z.number().int().positive(),
+  remainingStorageObjects: z.number().int().nonnegative(),
+  errorMessage: z.string().nullable(),
+  storageCleanedAt: z.string().nullable(),
+  startedAt: z.string().nullable(),
+  completedAt: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export const DeleteDocumentResponseSchema = z.object({
+  documentId: z.string().uuid(),
+  status: DeletionJobStatusSchema,
+  alreadyQueued: z.boolean().default(false),
+  message: z.string(),
+  deletionJob: DeletionJobSummarySchema,
+});
+
+export const DeletionJobListResponseSchema = z.object({
+  jobs: z.array(DeletionJobSummarySchema),
+  total: z.number().int().nonnegative(),
+});
+
 export type DocumentChunkSummary = z.infer<typeof DocumentChunkSummarySchema>;
 export type DocumentChunksResponse = z.infer<typeof DocumentChunksResponseSchema>;
 
@@ -181,3 +234,9 @@ export type ExtractedTableDto = z.infer<typeof ExtractedTableSchema>;
 export type DocumentExtractedUnit = z.infer<typeof DocumentExtractedUnitSchema>;
 export type DocumentUnitsResponse = z.infer<typeof DocumentUnitsResponseSchema>;
 export type RetryExtractionResponse = z.infer<typeof RetryExtractionResponseSchema>;
+export type ReplaceDocumentResponse = z.infer<typeof ReplaceDocumentResponseSchema>;
+export type DocumentVersionsResponse = z.infer<typeof DocumentVersionsResponseSchema>;
+export type DeletionJobStatus = z.infer<typeof DeletionJobStatusSchema>;
+export type DeletionJobSummary = z.infer<typeof DeletionJobSummarySchema>;
+export type DeleteDocumentResponse = z.infer<typeof DeleteDocumentResponseSchema>;
+export type DeletionJobListResponse = z.infer<typeof DeletionJobListResponseSchema>;

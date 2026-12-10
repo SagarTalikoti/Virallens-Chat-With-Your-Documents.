@@ -3,12 +3,17 @@ import {
   AuthResponseSchema,
   ConversationDetailResponseSchema,
   ConversationListResponseSchema,
+  DeleteDocumentResponseSchema,
+  DeletionJobListResponseSchema,
+  DeletionJobSummarySchema,
   DocumentListResponseSchema,
   DocumentPreviewResponseSchema,
   DocumentUnitsResponseSchema,
+  DocumentVersionsResponseSchema,
   LogoutResponseSchema,
   MessageCitationsResponseSchema,
   RagAskResponseSchema,
+  ReplaceDocumentResponseSchema,
   RetryExtractionResponseSchema,
   RetrieveEvidenceResponseSchema,
   UploadDocumentResponseSchema,
@@ -16,15 +21,20 @@ import {
   type AuthUser,
   type ConversationDetailResponse,
   type ConversationListResponse,
+  type DeleteDocumentResponse,
+  type DeletionJobListResponse,
+  type DeletionJobSummary,
   type DocumentListQuery,
   type DocumentListResponse,
   type DocumentPreviewResponse,
   type DocumentUnitsResponse,
+  type DocumentVersionsResponse,
   type LoginRequest,
   type MessageCitationsResponse,
   type RagAskRequest,
   type RagAskResponse,
   type RegisterRequest,
+  type ReplaceDocumentResponse,
   type RetrievalQueryRequest,
   type RetrieveEvidenceResponse,
   type RetryExtractionResponse,
@@ -161,13 +171,15 @@ export async function listDocuments(query: DocumentListQuery = {}): Promise<Docu
   return parsed.data;
 }
 
-export function uploadDocumentWithProgress(
+function uploadMultipartWithProgress<T>(
+  url: string,
   file: File,
+  schema: { safeParse: (input: unknown) => { success: true; data: T } | { success: false } },
   options: { title?: string; onProgress?: (percent: number) => void } = {}
-): Promise<UploadDocumentResponse> {
+): Promise<T> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", `${API_BASE_URL}/api/documents/upload`);
+    xhr.open("POST", url);
     xhr.withCredentials = true;
     xhr.setRequestHeader("X-Requested-With", "ViralLens");
 
@@ -188,7 +200,7 @@ export function uploadDocumentWithProgress(
       }
 
       if (xhr.status >= 200 && xhr.status < 300) {
-        const parsed = UploadDocumentResponseSchema.safeParse(rawJson);
+        const parsed = schema.safeParse(rawJson);
         if (!parsed.success) {
           reject(new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected upload response."));
           return;
@@ -225,8 +237,137 @@ export function uploadDocumentWithProgress(
   });
 }
 
-export function getDocumentDownloadEndpoint(documentId: string): string {
-  return `${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}/download`;
+export function uploadDocumentWithProgress(
+  file: File,
+  options: { title?: string; onProgress?: (percent: number) => void } = {}
+): Promise<UploadDocumentResponse> {
+  return uploadMultipartWithProgress(
+    `${API_BASE_URL}/api/documents/upload`,
+    file,
+    UploadDocumentResponseSchema,
+    options
+  );
+}
+
+export function replaceDocumentWithProgress(
+  documentId: string,
+  file: File,
+  options: { onProgress?: (percent: number) => void } = {}
+): Promise<ReplaceDocumentResponse> {
+  return uploadMultipartWithProgress(
+    `${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}/replace`,
+    file,
+    ReplaceDocumentResponseSchema,
+    options
+  );
+}
+
+export function getDocumentDownloadEndpoint(documentId: string, versionId?: string): string {
+  const base = `${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}/download`;
+  return versionId ? `${base}?versionId=${encodeURIComponent(versionId)}` : base;
+}
+
+export async function getDocumentVersions(documentId: string): Promise<DocumentVersionsResponse> {
+  const res = await fetch(
+    `${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}/versions`,
+    {
+      method: "GET",
+      credentials: "include",
+      cache: "no-store",
+    }
+  );
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  const json: unknown = await res.json();
+  const parsed = DocumentVersionsResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected document versions response.");
+  }
+  return parsed.data;
+}
+
+export async function retryDocumentVersion(
+  documentId: string,
+  versionId: string
+): Promise<RetryExtractionResponse> {
+  const res = await fetch(
+    `${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}/versions/${encodeURIComponent(versionId)}/retry`,
+    {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "X-Requested-With": "ViralLens",
+      },
+    }
+  );
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  const json: unknown = await res.json();
+  const parsed = RetryExtractionResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected version retry response.");
+  }
+  return parsed.data;
+}
+
+export async function deleteDocument(documentId: string): Promise<DeleteDocumentResponse> {
+  const res = await fetch(`${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}`, {
+    method: "DELETE",
+    credentials: "include",
+    headers: {
+      "X-Requested-With": "ViralLens",
+    },
+  });
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  const json: unknown = await res.json();
+  const parsed = DeleteDocumentResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected document deletion response.");
+  }
+  return parsed.data;
+}
+
+export async function listDeletionJobs(): Promise<DeletionJobListResponse> {
+  const res = await fetch(`${API_BASE_URL}/api/documents/deletions`, {
+    method: "GET",
+    credentials: "include",
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  const json: unknown = await res.json();
+  const parsed = DeletionJobListResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected deletion jobs response.");
+  }
+  return parsed.data;
+}
+
+export async function retryDeletionJob(jobId: string): Promise<DeletionJobSummary> {
+  const res = await fetch(
+    `${API_BASE_URL}/api/documents/deletions/${encodeURIComponent(jobId)}/retry`,
+    {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "X-Requested-With": "ViralLens",
+      },
+    }
+  );
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  const json: unknown = await res.json();
+  const parsed = DeletionJobSummarySchema.safeParse(json);
+  if (!parsed.success) {
+    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected retry deletion response.");
+  }
+  return parsed.data;
 }
 
 export async function getDocumentExtractedUnits(

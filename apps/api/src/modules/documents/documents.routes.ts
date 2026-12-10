@@ -7,21 +7,33 @@ import rateLimit from "express-rate-limit";
 import multer from "multer";
 import { z } from "zod";
 import { DocumentListQuerySchema, type DocumentListQuery } from "@virallens/shared";
-import { BadRequestError, UnauthorizedError } from "../../lib/errors.js";
+import { BadRequestError, NotFoundError, UnauthorizedError } from "../../lib/errors.js";
 import { asyncHandler } from "../../middleware/async-handler.js";
 import { validateRequest } from "../../middleware/validate.js";
+import type { DeletionService } from "../deletion/deletion.service.js";
 import type { DocumentsService } from "./documents.service.js";
 
 const DocumentIdParamsSchema = z.object({
   id: z.string().uuid("Invalid document ID."),
 });
 
+const VersionRetryParamsSchema = z.object({
+  id: z.string().uuid("Invalid document ID."),
+  versionId: z.string().uuid("Invalid version ID."),
+});
+
+const DeletionJobIdParamsSchema = z.object({
+  jobId: z.string().uuid("Invalid deletion job ID."),
+});
+
 const DownloadQuerySchema = z.object({
   mode: z.enum(["stream", "url"]).default("stream"),
+  versionId: z.string().uuid("Invalid versionId.").optional(),
 });
 
 export interface DocumentsRouterDeps {
   documentsService: DocumentsService;
+  deletionService?: DeletionService;
   requireAuth: RequestHandler;
   maxUploadBytes: number;
   uploadRateLimitMax: number;
@@ -60,6 +72,55 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
   });
 
   router.use(deps.requireAuth);
+
+  // Register static /deletions routes BEFORE /:id routes so path matching never collides
+  router.get(
+    "/deletions",
+    asyncHandler(async (req, res) => {
+      if (!req.user) {
+        throw new UnauthorizedError();
+      }
+      if (!deps.deletionService) {
+        res.status(200).json({ jobs: [], total: 0 });
+        return;
+      }
+      const result = await deps.deletionService.listDeletionJobs(req.user.id);
+      res.status(200).json(result);
+    })
+  );
+
+  router.get(
+    "/deletions/:jobId",
+    validateRequest({ params: DeletionJobIdParamsSchema }),
+    asyncHandler(async (req, res) => {
+      if (!req.user) {
+        throw new UnauthorizedError();
+      }
+      if (!deps.deletionService) {
+        throw new NotFoundError("Deletion job not found.", "DELETION_JOB_NOT_FOUND");
+      }
+      const { jobId } = req.params as { jobId: string };
+      const job = await deps.deletionService.getDeletionJob(req.user.id, jobId);
+      res.status(200).json(job);
+    })
+  );
+
+  router.post(
+    "/deletions/:jobId/retry",
+    uploadLimiter,
+    validateRequest({ params: DeletionJobIdParamsSchema }),
+    asyncHandler(async (req, res) => {
+      if (!req.user) {
+        throw new UnauthorizedError();
+      }
+      if (!deps.deletionService) {
+        throw new NotFoundError("Deletion job not found.", "DELETION_JOB_NOT_FOUND");
+      }
+      const { jobId } = req.params as { jobId: string };
+      const job = await deps.deletionService.retryDeletionJob(req.user.id, jobId);
+      res.status(202).json(job);
+    })
+  );
 
   router.post(
     "/upload",
@@ -118,6 +179,43 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
   );
 
   router.get(
+    "/:id/versions",
+    validateRequest({ params: DocumentIdParamsSchema }),
+    asyncHandler(async (req, res) => {
+      if (!req.user) {
+        throw new UnauthorizedError();
+      }
+      const { id } = req.params as { id: string };
+      const result = await deps.documentsService.getDocumentVersions(req.user.id, id);
+      res.status(200).json(result);
+    })
+  );
+
+  router.post(
+    "/:id/replace",
+    uploadLimiter,
+    validateRequest({ params: DocumentIdParamsSchema }),
+    upload.single("file"),
+    asyncHandler(async (req, res) => {
+      if (!req.user) {
+        throw new UnauthorizedError();
+      }
+      if (!req.file) {
+        throw new BadRequestError("No file provided in multipart field 'file'.", "MISSING_FILE");
+      }
+      const { id } = req.params as { id: string };
+      const result = await deps.documentsService.replaceDocument({
+        userId: req.user.id,
+        documentId: id,
+        tempFilePath: req.file.path,
+        originalFilename: req.file.originalname,
+        declaredMimeType: req.file.mimetype,
+      });
+      res.status(201).json(result);
+    })
+  );
+
+  router.get(
     "/:id/status",
     validateRequest({ params: DocumentIdParamsSchema }),
     asyncHandler(async (req, res) => {
@@ -138,20 +236,24 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
         throw new UnauthorizedError();
       }
       const { id } = req.params as { id: string };
-      const { mode } = req.query as unknown as { mode: "stream" | "url" };
+      const { mode, versionId } = req.query as unknown as {
+        mode: "stream" | "url";
+        versionId?: string;
+      };
 
       if (mode === "url") {
-        const signed = await deps.documentsService.getSignedDownloadUrl(req.user.id, id);
+        const signed = await deps.documentsService.getSignedDownloadUrl(req.user.id, id, versionId);
         res.status(200).json(signed);
         return;
       }
 
-      const file = await deps.documentsService.getDownloadStream(req.user.id, id);
+      const file = await deps.documentsService.getDownloadStream(req.user.id, id, versionId);
       const safeName = file.originalFilename.replace(/["\\\r\n]/g, "_");
       res.setHeader("Content-Type", file.detectedMimeType);
       res.setHeader("Content-Disposition", `attachment; filename="${safeName}"`);
       res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("X-ViralLens-Version-Id", file.versionId);
       if (file.fileSizeBytes > 0) {
         res.setHeader("Content-Length", String(file.fileSizeBytes));
       }
@@ -186,6 +288,20 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
   );
 
   router.post(
+    "/:id/versions/:versionId/retry",
+    uploadLimiter,
+    validateRequest({ params: VersionRetryParamsSchema }),
+    asyncHandler(async (req, res) => {
+      if (!req.user) {
+        throw new UnauthorizedError();
+      }
+      const { id, versionId } = req.params as { id: string; versionId: string };
+      const result = await deps.documentsService.retryExtraction(req.user.id, id, versionId);
+      res.status(200).json(result);
+    })
+  );
+
+  router.post(
     "/:id/retry",
     uploadLimiter,
     validateRequest({ params: DocumentIdParamsSchema }),
@@ -196,6 +312,23 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
       const { id } = req.params as { id: string };
       const result = await deps.documentsService.retryExtraction(req.user.id, id);
       res.status(200).json(result);
+    })
+  );
+
+  router.delete(
+    "/:id",
+    uploadLimiter,
+    validateRequest({ params: DocumentIdParamsSchema }),
+    asyncHandler(async (req, res) => {
+      if (!req.user) {
+        throw new UnauthorizedError();
+      }
+      if (!deps.deletionService) {
+        throw new NotFoundError("Deletion service unavailable.", "DELETION_UNAVAILABLE");
+      }
+      const { id } = req.params as { id: string };
+      const result = await deps.deletionService.requestDocumentDeletion(req.user.id, id);
+      res.status(result.status === "completed" ? 200 : 202).json(result);
     })
   );
 

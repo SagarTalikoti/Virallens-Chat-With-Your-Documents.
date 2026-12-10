@@ -19,6 +19,8 @@ import { AuthService } from "./modules/auth/auth.service.js";
 import { CitationsRepository } from "./modules/citations/citations.repo.js";
 import { createCitationsRouter } from "./modules/citations/citations.routes.js";
 import { CitationsService } from "./modules/citations/citations.service.js";
+import { DeletionRepository } from "./modules/deletion/deletion.repo.js";
+import { DeletionService } from "./modules/deletion/deletion.service.js";
 import { DocumentsRepository } from "./modules/documents/documents.repo.js";
 import { createDocumentsRouter } from "./modules/documents/documents.routes.js";
 import { DocumentsService } from "./modules/documents/documents.service.js";
@@ -139,6 +141,8 @@ export function createApp(options: CreateAppOptions): Express {
       const documentsRepo = new DocumentsRepository(options.pool);
       const ingestionRepo = new IngestionRepository(options.pool);
       const indexingRepo = new IndexingRepository(options.pool);
+      const deletionRepo = new DeletionRepository(options.pool);
+      const deletionService = new DeletionService(deletionRepo);
       const documentsService = new DocumentsService(
         documentsRepo,
         options.documents.storage,
@@ -152,6 +156,7 @@ export function createApp(options: CreateAppOptions): Express {
         "/api/documents",
         createDocumentsRouter({
           documentsService,
+          deletionService,
           requireAuth,
           maxUploadBytes: options.documents.limits.maxUploadBytes,
           uploadRateLimitMax: options.documents.uploadRateLimitMax,

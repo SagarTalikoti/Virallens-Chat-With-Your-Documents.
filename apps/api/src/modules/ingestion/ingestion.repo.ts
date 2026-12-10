@@ -200,7 +200,7 @@ export class IngestionRepository {
     const completeJob = input.completeJob ?? true;
     return withTransaction(this.pool, async (client) => {
       const docCheck = await client.query<{ deleted_at: Date | null }>(
-        `SELECT deleted_at FROM documents WHERE id = $1 AND user_id = $2 FOR SHARE`,
+        `SELECT deleted_at FROM documents WHERE id = $1 AND user_id = $2 FOR UPDATE`,
         [input.documentId, input.userId]
       );
       if (docCheck.rows.length === 0 || docCheck.rows[0]!.deleted_at !== null) {
@@ -397,7 +397,8 @@ export class IngestionRepository {
 
   async enqueueRetryForLatestVersion(
     userId: string,
-    documentId: string
+    documentId: string,
+    versionId?: string
   ): Promise<{ documentId: string; versionId: string; jobId: string }> {
     return withTransaction(this.pool, async (client) => {
       const verRes = await client.query<{
@@ -408,10 +409,13 @@ export class IngestionRepository {
         `SELECT dv.id, dv.processing_stage, dv.extraction_status
          FROM documents d
          JOIN document_versions dv ON dv.document_id = d.id AND dv.user_id = d.user_id
-         WHERE d.id = $1 AND d.user_id = $2 AND d.deleted_at IS NULL
+         WHERE d.id = $1
+           AND d.user_id = $2
+           AND d.deleted_at IS NULL
+           AND ($3::uuid IS NULL OR dv.id = $3::uuid)
          ORDER BY dv.version_number DESC
          LIMIT 1`,
-        [documentId, userId]
+        [documentId, userId, versionId ?? null]
       );
       const latest = verRes.rows[0];
       if (!latest) {
