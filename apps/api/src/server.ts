@@ -15,6 +15,15 @@ async function main(): Promise<void> {
     corsOrigin: env.CORS_ORIGIN,
     logger,
     checkReadiness: () => checkDatabaseHealth(pool),
+    pool,
+    auth: {
+      sessionSecret: env.SESSION_SECRET,
+      cookieName: env.SESSION_COOKIE_NAME,
+      sessionTtlHours: env.SESSION_TTL_HOURS,
+      isProduction: env.NODE_ENV === "production",
+      rateLimitWindowMs: env.AUTH_RATE_LIMIT_WINDOW_MS,
+      rateLimitMax: env.AUTH_RATE_LIMIT_MAX,
+    },
   });
 
   const server = app.listen(env.API_PORT, () => {

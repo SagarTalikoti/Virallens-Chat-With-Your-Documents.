@@ -28,6 +28,8 @@ const EnvSchema = z
       .min(1)
       .max(24 * 90)
       .default(168),
+    AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).max(3600_000).default(900_000),
+    AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(1000).default(15),
 
     STORAGE_PROVIDER: z.enum(["s3"]).default("s3"),
     STORAGE_ENDPOINT: z.string().url().default("http://localhost:9000"),

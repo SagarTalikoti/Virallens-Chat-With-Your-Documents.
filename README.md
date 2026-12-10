@@ -2,7 +2,42 @@
 
 Grounded document intelligence platform built with Next.js App Router, Express + TypeScript, PostgreSQL (`pgvector`), and S3-compatible private object storage.
 
-> **Current Implementation Status**: Stage 3 (Database Architecture & Migrations) is implemented. Authentication, upload/storage, PDF ingestion, RAG, and frontend chat screens will be built in subsequent stages.
+> **Current Implementation Status**: Stage 4 (Authentication & Session Security) is implemented on top of the Stage 3 PostgreSQL + `pgvector` foundation. Document uploads, PDF processing, RAG, and document chat will be built in subsequent stages.
+
+---
+
+## Authentication Architecture
+
+ViralLens implements server-side session authentication backed by PostgreSQL (`users` and `sessions` tables) and Argon2id password hashing:
+
+- **Password hashing**: `argon2` (`argon2id`, 64 MiB memory cost, time cost `3`, parallelism `1`). Plaintext passwords are never stored, returned, or logged (`pino` redacts `password`, `passwordHash`, `cookie`, and `authorization`). Unknown emails run a dummy Argon2id verification and return the same generic `401 Invalid email or password` error as incorrect passwords.
+- **Endpoints**:
+  - `POST /auth/register` — Zod-validated (`name`, normalized lowercase `email`, strong `password`), creates user (`201`), revokes any prior session cookie, issues a fresh session cookie.
+  - `POST /auth/login` — verifies credentials (`200`), revokes any prior session cookie (session fixation protection), issues a fresh session cookie.
+  - `POST /auth/logout` — requires authenticated session + CSRF check, revokes the active session in PostgreSQL, clears the cookie (`200`).
+  - `POST /auth/logout-all` — revokes all active sessions for the authenticated user (`200`).
+  - `GET /auth/me` — returns `{ user }` derived strictly from the validated server-side session (`401` if missing/expired/revoked).
+
+### Session Lifecycle & Cookie/CSRF Decisions
+
+1. **Opaque Token + Keyed Hash Storage**: Login/registration generates 32 cryptographically random bytes (`base64url`) and stores only `HMAC-SHA256(token, SESSION_SECRET)` in `sessions.token_hash`. Raw tokens exist only in the client's `HttpOnly` cookie and are never stored in `localStorage` or `sessionStorage`.
+2. **Cookie Attributes**: `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` in `NODE_ENV=production`, with explicit `expires` matching `SESSION_TTL_HOURS`.
+3. **Validation & Expiration**: Every protected request hashes the cookie token and queries `sessions JOIN users WHERE token_hash = $1 AND expires_at > NOW()`. Missing, revoked, or expired sessions clear the cookie and return `401`.
+4. **CSRF & Origin Validation**: All state-changing requests (`POST`, `PUT`, `PATCH`, `DELETE`) enforce strict `Origin` / `Referer` matching against `CORS_ORIGIN`. Cookie-authenticated mutations missing `Origin`/`Referer` also require a custom `X-Requested-With` header, rejecting cross-site or unverified requests with `403`.
+5. **Frontend SSR Protection**: Next.js Server Components (`/dashboard`, `/login`, `/register`, `/`) forward only the incoming `HttpOnly` session cookie to `/auth/me` with `cache: "no-store"`.
+
+### Authentication Environment Variables
+
+| Variable                    | Purpose                                                    | Default / Example             |
+| :-------------------------- | :--------------------------------------------------------- | :---------------------------- |
+| `SESSION_SECRET`            | HMAC key for session token hashing (`>= 32` chars in prod) | Placeholder in `.env.example` |
+| `SESSION_COOKIE_NAME`       | Session cookie name                                        | `virallens_session`           |
+| `SESSION_TTL_HOURS`         | Session lifetime in hours                                  | `168` (7 days)                |
+| `AUTH_RATE_LIMIT_WINDOW_MS` | Auth rate-limit window (ms)                                | `900000` (15 min)             |
+| `AUTH_RATE_LIMIT_MAX`       | Max register/login attempts per IP per window              | `15`                          |
+| `CORS_ORIGIN`               | Allowed frontend origin                                    | `http://localhost:3000`       |
+| `NEXT_PUBLIC_API_URL`       | Browser-accessible API base URL                            | `http://localhost:4000`       |
+| `API_INTERNAL_URL`          | Server-side Next.js -> API base URL                        | `http://localhost:4000`       |
 
 ---
 

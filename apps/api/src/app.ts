@@ -1,23 +1,41 @@
+import cookieParser from "cookie-parser";
 import cors from "cors";
 import express, { type Express } from "express";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
 import pinoHttp from "pino-http";
 import type pino from "pino";
+import type { Pool } from "pg";
 import type { DatabaseHealth } from "./lib/db.js";
-import { NotFoundError } from "./lib/errors.js";
+import { ForbiddenError, NotFoundError } from "./lib/errors.js";
+import { createCsrfOriginMiddleware } from "./middleware/csrf.js";
 import { createErrorHandler } from "./middleware/error-handler.js";
 import { requestIdMiddleware } from "./middleware/request-id.js";
+import { createRequireAuthMiddleware } from "./middleware/require-auth.js";
+import { AuthRepository } from "./modules/auth/auth.repo.js";
+import { createAuthRouter } from "./modules/auth/auth.routes.js";
+import { AuthService } from "./modules/auth/auth.service.js";
 import { createHealthRouter } from "./modules/health/health.routes.js";
 
 export interface CreateAppOptions {
   corsOrigin: string;
   logger: pino.Logger;
   checkReadiness: () => Promise<DatabaseHealth>;
+  pool?: Pool;
+  auth?: {
+    sessionSecret: string;
+    cookieName: string;
+    sessionTtlHours: number;
+    isProduction: boolean;
+    rateLimitWindowMs: number;
+    rateLimitMax: number;
+  };
 }
 
 export function createApp(options: CreateAppOptions): Express {
   const app = express();
+  const allowedOrigin = new URL(options.corsOrigin).origin;
+  const cookieName = options.auth?.cookieName ?? "virallens_session";
 
   app.disable("x-powered-by");
   app.use(requestIdMiddleware);
@@ -28,7 +46,13 @@ export function createApp(options: CreateAppOptions): Express {
   );
   app.use(
     cors({
-      origin: options.corsOrigin,
+      origin: (origin, callback) => {
+        if (!origin || origin === allowedOrigin) {
+          callback(null, true);
+          return;
+        }
+        callback(new ForbiddenError("Origin not allowed by CORS.", "CORS_ORIGIN_FORBIDDEN"));
+      },
       credentials: true,
     })
   );
@@ -38,6 +62,7 @@ export function createApp(options: CreateAppOptions): Express {
       customProps: (req) => ({ requestId: req.requestId }),
     })
   );
+  app.use(cookieParser());
   app.use(express.json({ limit: "1mb" }));
 
   const globalLimiter = rateLimit({
@@ -49,6 +74,33 @@ export function createApp(options: CreateAppOptions): Express {
   app.use("/api", globalLimiter);
 
   app.use("/health", createHealthRouter({ checkReadiness: options.checkReadiness }));
+
+  app.use(createCsrfOriginMiddleware(allowedOrigin, cookieName));
+
+  if (options.pool && options.auth) {
+    const authRepo = new AuthRepository(options.pool);
+    const authService = new AuthService(authRepo, {
+      sessionSecret: options.auth.sessionSecret,
+      sessionTtlHours: options.auth.sessionTtlHours,
+    });
+    const requireAuth = createRequireAuthMiddleware({
+      cookieName: options.auth.cookieName,
+      isProduction: options.auth.isProduction,
+      authService,
+    });
+
+    app.use(
+      "/auth",
+      createAuthRouter({
+        authService,
+        requireAuth,
+        cookieName: options.auth.cookieName,
+        isProduction: options.auth.isProduction,
+        rateLimitWindowMs: options.auth.rateLimitWindowMs,
+        rateLimitMax: options.auth.rateLimitMax,
+      })
+    );
+  }
 
   app.use((_req, _res, next) => {
     next(new NotFoundError("Route not found.", "ROUTE_NOT_FOUND"));

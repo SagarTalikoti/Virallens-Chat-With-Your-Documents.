@@ -1,10 +1,13 @@
+import Link from "next/link";
 import { HealthLiveResponseSchema } from "@virallens/shared";
-import { CheckCircle2, FileText, ShieldCheck, AlertCircle } from "lucide-react";
+import { AlertCircle, ArrowRight, CheckCircle2, FileText, ShieldCheck } from "lucide-react";
+import { getServerSessionUser } from "@/lib/server-auth";
 
 export const dynamic = "force-dynamic";
 
-async function fetchApiLiveStatus(): Promise<{ reachable: boolean; timestamp?: string }> {
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+async function fetchApiLiveStatus(): Promise<{ reachable: boolean }> {
+  const apiUrl =
+    process.env.API_INTERNAL_URL ?? process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
   try {
     const res = await fetch(`${apiUrl}/health/live`, {
       cache: "no-store",
@@ -15,17 +18,14 @@ async function fetchApiLiveStatus(): Promise<{ reachable: boolean; timestamp?: s
     }
     const json: unknown = await res.json();
     const parsed = HealthLiveResponseSchema.safeParse(json);
-    if (!parsed.success) {
-      return { reachable: false };
-    }
-    return { reachable: true, timestamp: parsed.data.timestamp };
+    return { reachable: parsed.success };
   } catch {
     return { reachable: false };
   }
 }
 
 export default async function HomePage() {
-  const apiStatus = await fetchApiLiveStatus();
+  const [apiStatus, user] = await Promise.all([fetchApiLiveStatus(), getServerSessionUser()]);
 
   return (
     <div className="min-h-screen bg-surface-page text-ink-primary">
@@ -40,19 +40,46 @@ export default async function HomePage() {
             </span>
           </div>
 
-          <div
-            className="inline-flex items-center gap-2 rounded-full border border-line-subtle bg-surface-secondary px-3 py-1 text-xs font-medium text-ink-secondary"
-            aria-live="polite"
-          >
-            {apiStatus.reachable ? (
-              <>
-                <CheckCircle2 className="h-3.5 w-3.5 text-status-success" aria-hidden="true" />
-                <span>API reachable</span>
-              </>
+          <div className="flex items-center gap-3">
+            <div
+              className="hidden items-center gap-2 rounded-full border border-line-subtle bg-surface-secondary px-3 py-1 text-xs font-medium text-ink-secondary sm:inline-flex"
+              aria-live="polite"
+            >
+              {apiStatus.reachable ? (
+                <>
+                  <CheckCircle2 className="h-3.5 w-3.5 text-status-success" aria-hidden="true" />
+                  <span>API reachable</span>
+                </>
+              ) : (
+                <>
+                  <AlertCircle className="h-3.5 w-3.5 text-status-warning" aria-hidden="true" />
+                  <span>API offline</span>
+                </>
+              )}
+            </div>
+
+            {user ? (
+              <Link
+                href="/dashboard"
+                className="inline-flex items-center gap-1.5 rounded-md bg-brand-primary px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
+              >
+                <span>Dashboard</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
             ) : (
               <>
-                <AlertCircle className="h-3.5 w-3.5 text-status-warning" aria-hidden="true" />
-                <span>API offline</span>
+                <Link
+                  href="/login"
+                  className="rounded-md border border-line-subtle bg-surface-page px-3.5 py-2 text-sm font-medium text-ink-primary transition-colors hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
+                >
+                  Sign in
+                </Link>
+                <Link
+                  href="/register"
+                  className="rounded-md bg-brand-primary px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
+                >
+                  Create account
+                </Link>
               </>
             )}
           </div>
@@ -63,27 +90,44 @@ export default async function HomePage() {
         <div className="max-w-2xl space-y-6">
           <div className="inline-flex items-center gap-2 rounded-md border border-line-subtle bg-surface-secondary px-2.5 py-1 text-xs font-medium text-ink-secondary">
             <ShieldCheck className="h-3.5 w-3.5 text-brand-primary" aria-hidden="true" />
-            <span>Stage 2 Foundation · Workspace Configured</span>
+            <span>Grounded Document Intelligence</span>
           </div>
 
           <h1 className="text-3xl font-semibold tracking-tight text-ink-primary sm:text-4xl">
-            Grounded document intelligence with verifiable page citations.
+            Ask questions about your PDFs with verifiable page citations.
           </h1>
 
           <p className="text-base leading-7 text-ink-secondary">
-            ViralLens workspace foundation is initialized with Next.js App Router, strict
-            TypeScript, shared Zod contracts, and a modular Express API. Authentication, PDF
-            ingestion, vector indexing, and the two-panel citation workspace will be built in
-            subsequent stages.
+            Upload documents into private storage, query active versions using hybrid retrieval, and
+            inspect exact source passages before trusting an answer.
           </p>
 
-          <div className="rounded-lg border border-line-subtle bg-surface-secondary p-5">
-            <h2 className="text-sm font-semibold text-ink-primary">Core Design Principles</h2>
-            <ul className="mt-3 space-y-2 text-sm text-ink-secondary">
-              <li>• Tenant-isolated storage and retrieval scoped strictly to active versions.</li>
-              <li>• Page-tracked PDF extraction with honest insufficient-evidence responses.</li>
-              <li>• Minimal, high-clarity interface built for serious document review.</li>
-            </ul>
+          <div className="flex flex-wrap items-center gap-3">
+            {user ? (
+              <Link
+                href="/dashboard"
+                className="inline-flex items-center gap-2 rounded-md bg-brand-primary px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
+              >
+                <span>Open Dashboard</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+            ) : (
+              <>
+                <Link
+                  href="/register"
+                  className="inline-flex items-center gap-2 rounded-md bg-brand-primary px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
+                >
+                  <span>Get started</span>
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </Link>
+                <Link
+                  href="/login"
+                  className="inline-flex items-center rounded-md border border-line-subtle bg-surface-page px-4 py-2.5 text-sm font-medium text-ink-primary transition-colors hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
+                >
+                  <span>Sign in</span>
+                </Link>
+              </>
+            )}
           </div>
         </div>
       </main>

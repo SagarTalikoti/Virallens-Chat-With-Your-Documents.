@@ -14,7 +14,7 @@
     "dev:api": "pnpm --filter @virallens/api dev",
     "dev:worker": "pnpm --filter @virallens/api dev:worker",
     "build": "pnpm --filter @virallens/shared build && pnpm --filter @virallens/api build && pnpm --filter @virallens/web build",
-    "typecheck": "pnpm -r --if-present typecheck",
+    "typecheck": "pnpm --filter @virallens/shared build && pnpm -r --if-present typecheck",
     "lint": "pnpm -r --if-present lint",
     "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,md,css,yml,yaml}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,js,mjs,json,md,css,yml,yaml}\"",
