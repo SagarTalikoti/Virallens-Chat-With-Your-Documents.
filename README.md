@@ -2,7 +2,33 @@
 
 Grounded document intelligence platform built with Next.js App Router, Express + TypeScript, PostgreSQL (`pgvector`), and S3-compatible private object storage.
 
-> **Current Implementation Status**: Stage 5 (Multi-Format Upload, Validation & Private S3/MinIO Storage) is implemented on top of Stage 4 authentication and Stage 3 PostgreSQL + `pgvector`. Format-specific extraction adapters, OCR, embeddings, RAG, and chat will be implemented in subsequent stages.
+> **Current Implementation Status**: Stage 6 (Multi-Format Extraction & Durable Processing Worker) is implemented on top of Stages 2–5. Chunking, embeddings, pgvector indexing, hybrid retrieval, and RAG chat will be implemented in Stages 7–8.
+
+---
+
+## Multi-Format Extraction Pipeline & Worker (Stage 6)
+
+The background worker (`pnpm dev:worker` / `pnpm --filter @virallens/api start:worker`) claims queued jobs from `processing_jobs` using `FOR UPDATE SKIP LOCKED`, streams files from private S3/RustFS object storage, runs format-specific extractors with source provenance, and persists structured units into `document_extracted_units`.
+
+### Implemented & Tested Extraction Formats (31 Formats)
+
+| Category          | Implemented & Tested                                                   | Source Provenance                                                                       | Library / Mechanism                                                                                          |
+| :---------------- | :--------------------------------------------------------------------- | :-------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------- |
+| **Documents**     | `pdf`, `docx`, `doc`, `txt`, `rtf`, `odt`                              | Page number (`pdf`), section & paragraph (`docx`/`doc`/`rtf`/`odt`), line range (`txt`) | `pdfjs-dist` (`isEvalSupported: false`), `yauzl` + `fast-xml-parser`, `word-extractor`, RTF decoder          |
+| **Spreadsheets**  | `xlsx`, `csv`, `ods`                                                   | Sheet name & 1-based row range + structured `tables`                                    | `exceljs`, `csv-parse`, `yauzl` + `fast-xml-parser`                                                          |
+| **Presentations** | `pptx`, `odp`                                                          | Numeric slide number & title + tables                                                   | `yauzl` + `fast-xml-parser`                                                                                  |
+| **Web & Data**    | `html`/`htm`, `xml`, `json`, `markdown`/`md`                           | Section/path & structured `tables`                                                      | `cheerio` (strips `<script>`/`<iframe>`/`<svg>`), `fast-xml-parser` (`processEntities: false`), `JSON.parse` |
+| **Email**         | `eml`, `msg`                                                           | Subject & section (`headers`, `body`, `attachment_metadata`)                            | `mailparser`, `@kenjiuno/msgreader`                                                                          |
+| **Images (OCR)**  | `png`, `jpg`/`jpeg`, `tiff`, `webp`                                    | OCR text, image label & confidence                                                      | `tesseract.js` + local `@tesseract.js-data/eng`                                                              |
+| **Source Code**   | `js`, `ts`, `jsx`, `tsx`, `py`, `go`, `java`, `c`, `cpp`, `sql`, `css` | `filePath`, `lineStart..lineEnd`, symbol hint                                           | Static line-numbered reader (never executed)                                                                 |
+
+### Explicitly Unsupported Formats & Known Limitations
+
+- **Unsupported legacy binary formats (`xls`, `ppt`)**: Upload validation identifies `xls` and `ppt` via OLE2 headers, and the worker explicitly marks them `extraction_status = 'unsupported'` (`processing_stage = 'failed'`) with guidance to convert to `.xlsx`, `.pptx`, or `.pdf`. No unreliable binary BIFF/PPT parser is faked.
+- **Scanned / image-only PDFs**: Detected via low non-whitespace character density. Without a PDF-to-raster renderer or when OCR yields insufficient text, scanned PDFs fail explicitly (`SCANNED_PDF_OCR_REQUIRED`) rather than being silently marked ready.
+- **Extraction endpoints**:
+  - `GET /api/documents/:id/units` — returns persisted `document_extracted_units` + structured `sourceLocation` scoped strictly to the authenticated owner.
+  - `POST /api/documents/:id/retry` — re-queues a failed document version (`409` if a job is already active).
 
 ---
 

@@ -2,13 +2,17 @@ import {
   ApiErrorEnvelopeSchema,
   AuthResponseSchema,
   DocumentListResponseSchema,
+  DocumentUnitsResponseSchema,
   LogoutResponseSchema,
+  RetryExtractionResponseSchema,
   UploadDocumentResponseSchema,
   type AuthUser,
   type DocumentListQuery,
   type DocumentListResponse,
+  type DocumentUnitsResponse,
   type LoginRequest,
   type RegisterRequest,
+  type RetryExtractionResponse,
   type UploadDocumentResponse,
 } from "@virallens/shared";
 
@@ -207,4 +211,44 @@ export function uploadDocumentWithProgress(
 
 export function getDocumentDownloadEndpoint(documentId: string): string {
   return `${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}/download`;
+}
+
+export async function getDocumentExtractedUnits(
+  documentId: string
+): Promise<DocumentUnitsResponse> {
+  const res = await fetch(`${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}/units`, {
+    method: "GET",
+    credentials: "include",
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  const json: unknown = await res.json();
+  const parsed = DocumentUnitsResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected extracted units response.");
+  }
+  return parsed.data;
+}
+
+export async function retryDocumentExtraction(
+  documentId: string
+): Promise<RetryExtractionResponse> {
+  const res = await fetch(`${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}/retry`, {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "X-Requested-With": "ViralLens",
+    },
+  });
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  const json: unknown = await res.json();
+  const parsed = RetryExtractionResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected retry response.");
+  }
+  return parsed.data;
 }

@@ -19,20 +19,29 @@ function makeOle2Buffer(markerUtf16: string): Buffer {
   return Buffer.concat([header, padding, marker, padding]);
 }
 
-async function makeOoxmlZip(kind: "docx" | "xlsx" | "pptx", extraFile?: { path: string; data: Buffer | string }): Promise<Buffer> {
+async function makeOoxmlZip(
+  kind: "docx" | "xlsx" | "pptx",
+  extraFile?: { path: string; data: Buffer | string }
+): Promise<Buffer> {
   const zip = new JSZip();
   if (kind === "docx") {
     zip.file(
       "[Content_Types].xml",
       `<Types><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`
     );
-    zip.file("word/document.xml", `<w:document><w:body><w:p><w:r><w:t>Hello</w:t></w:r></w:p></w:body></w:document>`);
+    zip.file(
+      "word/document.xml",
+      `<w:document><w:body><w:p><w:r><w:t>Hello</w:t></w:r></w:p></w:body></w:document>`
+    );
   } else if (kind === "xlsx") {
     zip.file(
       "[Content_Types].xml",
       `<Types><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>`
     );
-    zip.file("xl/workbook.xml", `<workbook><sheets><sheet name="Sheet1" sheetId="1"/></sheets></workbook>`);
+    zip.file(
+      "xl/workbook.xml",
+      `<workbook><sheets><sheet name="Sheet1" sheetId="1"/></sheets></workbook>`
+    );
   } else {
     zip.file(
       "[Content_Types].xml",
@@ -65,7 +74,10 @@ describe("multi-format file inspector & security validation", () => {
   });
 
   async function writeFixture(name: string, content: Buffer | string): Promise<string> {
-    const filePath = path.join(tmpDir, `${Date.now()}-${Math.random().toString(16).slice(2)}-${name}`);
+    const filePath = path.join(
+      tmpDir,
+      `${Date.now()}-${Math.random().toString(16).slice(2)}-${name}`
+    );
     await fs.writeFile(filePath, content);
     return filePath;
   }
@@ -192,7 +204,7 @@ describe("multi-format file inspector & security validation", () => {
       {
         filename: "feed.xml",
         mime: "application/xml",
-        data: "<?xml version=\"1.0\"?><root><item>ok</item></root>",
+        data: '<?xml version="1.0"?><root><item>ok</item></root>',
         expectedFormat: "xml",
         expectedCategory: "web_data",
       },
@@ -262,17 +274,83 @@ describe("multi-format file inspector & security validation", () => {
         expectedCategory: "image",
       },
       // 7. Source code
-      { filename: "app.js", mime: "text/javascript", data: "export const x = 1;\n", expectedFormat: "js", expectedCategory: "code" },
-      { filename: "app.ts", mime: "text/typescript", data: "export const x: number = 1;\n", expectedFormat: "ts", expectedCategory: "code" },
-      { filename: "view.jsx", mime: "text/jsx", data: "export function V() { return <div />; }\n", expectedFormat: "jsx", expectedCategory: "code" },
-      { filename: "view.tsx", mime: "text/tsx", data: "export function V(): null { return null; }\n", expectedFormat: "tsx", expectedCategory: "code" },
-      { filename: "script.py", mime: "text/x-python", data: "def add(a, b):\n    return a + b\n", expectedFormat: "py", expectedCategory: "code" },
-      { filename: "main.go", mime: "text/x-go", data: "package main\nfunc main() {}\n", expectedFormat: "go", expectedCategory: "code" },
-      { filename: "Main.java", mime: "text/x-java-source", data: "class Main { public static void main(String[] a) {} }\n", expectedFormat: "java", expectedCategory: "code" },
-      { filename: "lib.c", mime: "text/x-c", data: "int main(void) { return 0; }\n", expectedFormat: "c", expectedCategory: "code" },
-      { filename: "lib.cpp", mime: "text/x-c++src", data: "int main() { return 0; }\n", expectedFormat: "cpp", expectedCategory: "code" },
-      { filename: "schema.sql", mime: "application/sql", data: "SELECT id FROM users;\n", expectedFormat: "sql", expectedCategory: "code" },
-      { filename: "styles.css", mime: "text/css", data: "body { color: #172033; }\n", expectedFormat: "css", expectedCategory: "code" },
+      {
+        filename: "app.js",
+        mime: "text/javascript",
+        data: "export const x = 1;\n",
+        expectedFormat: "js",
+        expectedCategory: "code",
+      },
+      {
+        filename: "app.ts",
+        mime: "text/typescript",
+        data: "export const x: number = 1;\n",
+        expectedFormat: "ts",
+        expectedCategory: "code",
+      },
+      {
+        filename: "view.jsx",
+        mime: "text/jsx",
+        data: "export function V() { return <div />; }\n",
+        expectedFormat: "jsx",
+        expectedCategory: "code",
+      },
+      {
+        filename: "view.tsx",
+        mime: "text/tsx",
+        data: "export function V(): null { return null; }\n",
+        expectedFormat: "tsx",
+        expectedCategory: "code",
+      },
+      {
+        filename: "script.py",
+        mime: "text/x-python",
+        data: "def add(a, b):\n    return a + b\n",
+        expectedFormat: "py",
+        expectedCategory: "code",
+      },
+      {
+        filename: "main.go",
+        mime: "text/x-go",
+        data: "package main\nfunc main() {}\n",
+        expectedFormat: "go",
+        expectedCategory: "code",
+      },
+      {
+        filename: "Main.java",
+        mime: "text/x-java-source",
+        data: "class Main { public static void main(String[] a) {} }\n",
+        expectedFormat: "java",
+        expectedCategory: "code",
+      },
+      {
+        filename: "lib.c",
+        mime: "text/x-c",
+        data: "int main(void) { return 0; }\n",
+        expectedFormat: "c",
+        expectedCategory: "code",
+      },
+      {
+        filename: "lib.cpp",
+        mime: "text/x-c++src",
+        data: "int main() { return 0; }\n",
+        expectedFormat: "cpp",
+        expectedCategory: "code",
+      },
+      {
+        filename: "schema.sql",
+        mime: "application/sql",
+        data: "SELECT id FROM users;\n",
+        expectedFormat: "sql",
+        expectedCategory: "code",
+      },
+      {
+        filename: "styles.css",
+        mime: "text/css",
+        data: "body { color: #172033; }\n",
+        expectedFormat: "css",
+        expectedCategory: "code",
+      },
     ];
 
     for (const fixture of fixtures) {
@@ -310,7 +388,10 @@ describe("multi-format file inspector & security validation", () => {
       })
     ).rejects.toThrow(/blocked for security/);
 
-    const svgPath = await writeFixture("icon.svg", `<svg onload="alert(1)"><script>alert(1)</script></svg>`);
+    const svgPath = await writeFixture(
+      "icon.svg",
+      `<svg onload="alert(1)"><script>alert(1)</script></svg>`
+    );
     await expect(
       inspectUploadedFile({
         filePath: svgPath,
@@ -321,7 +402,10 @@ describe("multi-format file inspector & security validation", () => {
     ).rejects.toThrow(/blocked for security/);
 
     // Disguised PE executable with .pdf extension
-    const fakePdfPath = await writeFixture("fake.pdf", Buffer.from([0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00]));
+    const fakePdfPath = await writeFixture(
+      "fake.pdf",
+      Buffer.from([0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00])
+    );
     await expect(
       inspectUploadedFile({
         filePath: fakePdfPath,
@@ -372,7 +456,10 @@ describe("multi-format file inspector & security validation", () => {
     // Generic ZIP renamed to .docx
     const zip = new JSZip();
     zip.file("random.txt", "not an office doc");
-    const genericZip = await writeFixture("archive.docx", await zip.generateAsync({ type: "nodebuffer" }));
+    const genericZip = await writeFixture(
+      "archive.docx",
+      await zip.generateAsync({ type: "nodebuffer" })
+    );
     await expect(
       inspectUploadedFile({
         filePath: genericZip,
@@ -393,7 +480,11 @@ describe("multi-format file inspector & security validation", () => {
     bombZip.file("word/document.xml", Buffer.alloc(2 * 1024 * 1024, 0x41));
     const bombPath = await writeFixture(
       "bomb.docx",
-      await bombZip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 9 } })
+      await bombZip.generateAsync({
+        type: "nodebuffer",
+        compression: "DEFLATE",
+        compressionOptions: { level: 9 },
+      })
     );
     await expect(
       inspectUploadedFile({
@@ -435,7 +526,9 @@ describe("multi-format file inspector & security validation", () => {
     // Truncated PDF missing %%EOF
     const truncatedPdf = await writeFixture(
       "broken.pdf",
-      Buffer.from("%PDF-1.7\n1 0 obj\n<< /Length 1000 >>\nstream\nabcdefghijklmnopqrstuvwxyz0123456789")
+      Buffer.from(
+        "%PDF-1.7\n1 0 obj\n<< /Length 1000 >>\nstream\nabcdefghijklmnopqrstuvwxyz0123456789"
+      )
     );
     await expect(
       inspectUploadedFile({

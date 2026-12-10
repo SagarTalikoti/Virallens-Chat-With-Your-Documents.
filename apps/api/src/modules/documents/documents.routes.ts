@@ -159,5 +159,32 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
     })
   );
 
+  router.get(
+    "/:id/units",
+    validateRequest({ params: DocumentIdParamsSchema }),
+    asyncHandler(async (req, res) => {
+      if (!req.user) {
+        throw new UnauthorizedError();
+      }
+      const { id } = req.params as { id: string };
+      const result = await deps.documentsService.getExtractedUnits(req.user.id, id);
+      res.status(200).json(result);
+    })
+  );
+
+  router.post(
+    "/:id/retry",
+    uploadLimiter,
+    validateRequest({ params: DocumentIdParamsSchema }),
+    asyncHandler(async (req, res) => {
+      if (!req.user) {
+        throw new UnauthorizedError();
+      }
+      const { id } = req.params as { id: string };
+      const result = await deps.documentsService.retryExtraction(req.user.id, id);
+      res.status(200).json(result);
+    })
+  );
+
   return router;
 }

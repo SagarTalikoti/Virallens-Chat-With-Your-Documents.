@@ -1,6 +1,11 @@
 import { parseEnv } from "./config/env.js";
 import { createDatabasePool, verifyDatabaseConnection } from "./lib/db.js";
 import { createLogger } from "./lib/logger.js";
+import { IngestionRepository } from "./modules/ingestion/ingestion.repo.js";
+import { IngestionWorkerService } from "./modules/ingestion/ingestion-worker.service.js";
+import { TesseractOcrProvider } from "./modules/ingestion/ocr/tesseract-ocr.provider.js";
+import { createDefaultExtractorRegistry } from "./modules/ingestion/registry.js";
+import { S3StorageProvider } from "./modules/storage/s3-storage.service.js";
 
 async function main(): Promise<void> {
   const env = parseEnv();
@@ -8,27 +13,86 @@ async function main(): Promise<void> {
   const pool = createDatabasePool(env.DATABASE_URL, env.PG_POOL_MAX, logger);
 
   await verifyDatabaseConnection(pool);
+
+  const storage = new S3StorageProvider({
+    endpoint: env.STORAGE_ENDPOINT,
+    region: env.STORAGE_REGION,
+    bucket: env.STORAGE_BUCKET,
+    accessKeyId: env.STORAGE_ACCESS_KEY_ID,
+    secretAccessKey: env.STORAGE_SECRET_ACCESS_KEY,
+    forcePathStyle: env.STORAGE_FORCE_PATH_STYLE,
+  });
+
+  const ocrProvider = env.OCR_ENABLED ? new TesseractOcrProvider() : null;
+  const registry = createDefaultExtractorRegistry({ ocrProvider });
+  const repo = new IngestionRepository(pool);
+  const worker = new IngestionWorkerService(repo, storage, registry, logger, {
+    limits: {
+      maxFileSizeBytes: env.MAX_UPLOAD_MB * 1024 * 1024,
+      maxPdfPages: env.MAX_PDF_PAGES,
+      maxSpreadsheetSheets: env.MAX_SPREADSHEET_SHEETS,
+      maxPresentationSlides: env.MAX_PRESENTATION_SLIDES,
+      maxExtractedChars: env.MAX_EXTRACTED_CHARS,
+      maxArchiveUncompressedBytes: env.MAX_ARCHIVE_UNCOMPRESSED_MB * 1024 * 1024,
+      maxArchiveEntries: env.MAX_ARCHIVE_ENTRIES,
+      maxCompressionRatio: env.MAX_ARCHIVE_COMPRESSION_RATIO,
+    },
+  });
+
+  await worker.recoverStaleJobs(300);
+
   logger.info(
     {
+      workerId: worker.workerId,
       pollIntervalMs: env.WORKER_POLL_INTERVAL_MS,
       concurrency: env.WORKER_CONCURRENCY,
+      ocrEnabled: env.OCR_ENABLED,
+      supportedFormats: registry.listSupportedFormats().length,
     },
-    "ViralLens worker verified PostgreSQL + pgvector (job loop activates in Stage 6)"
+    "ViralLens extraction worker running"
   );
 
   let stopping = false;
-  const interval = setInterval(() => {
-    if (!stopping) {
-      logger.debug("Worker heartbeat");
+  let activeCount = 0;
+
+  const tick = async () => {
+    if (stopping) return;
+    while (!stopping && activeCount < env.WORKER_CONCURRENCY) {
+      activeCount += 1;
+      try {
+        const processed = await worker.processNextJob();
+        if (!processed) {
+          break;
+        }
+      } catch (err) {
+        logger.error({ err }, "Unexpected worker tick error");
+        break;
+      } finally {
+        activeCount -= 1;
+      }
     }
+  };
+
+  void tick();
+  const interval = setInterval(() => {
+    void tick();
   }, env.WORKER_POLL_INTERVAL_MS);
 
   const shutdown = (signal: NodeJS.Signals) => {
     if (stopping) return;
     stopping = true;
     clearInterval(interval);
-    logger.info({ signal }, "Shutting down ViralLens worker gracefully");
-    void pool.end().finally(() => process.exit(0));
+    logger.info({ signal }, "Shutting down ViralLens extraction worker gracefully");
+
+    const waitLoop = setInterval(() => {
+      if (activeCount === 0) {
+        clearInterval(waitLoop);
+        void Promise.all([ocrProvider?.terminate?.(), pool.end()]).finally(() => {
+          process.exit(0);
+        });
+      }
+    }, 100);
+    setTimeout(() => process.exit(1), 15_000).unref();
   };
 
   process.on("SIGTERM", () => shutdown("SIGTERM"));

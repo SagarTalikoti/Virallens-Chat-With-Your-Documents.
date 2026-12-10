@@ -31,6 +31,8 @@ interface DocumentVersionRow {
   storage_key: string;
   created_at: Date;
   ready_at: Date | null;
+  processing_started_at?: Date | null;
+  processing_completed_at?: Date | null;
 }
 
 interface DocumentJoinedRow extends DocumentVersionRow {
@@ -62,6 +64,10 @@ function mapVersionRow(row: DocumentVersionRow): DocumentVersionSummary {
     extractionMetadata: row.extraction_metadata ?? {},
     createdAt: row.created_at.toISOString(),
     readyAt: row.ready_at ? row.ready_at.toISOString() : null,
+    processingStartedAt: row.processing_started_at ? row.processing_started_at.toISOString() : null,
+    processingCompletedAt: row.processing_completed_at
+      ? row.processing_completed_at.toISOString()
+      : null,
   };
 }
 

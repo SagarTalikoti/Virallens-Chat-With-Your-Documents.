@@ -47,6 +47,11 @@ const EnvSchema = z
     MAX_PDF_PAGES: z.coerce.number().int().min(1).max(2000).default(300),
     MAX_SPREADSHEET_SHEETS: z.coerce.number().int().min(1).max(200).default(50),
     MAX_PRESENTATION_SLIDES: z.coerce.number().int().min(1).max(1000).default(300),
+    MAX_EXTRACTED_CHARS: z.coerce.number().int().min(10000).max(20_000_000).default(2_000_000),
+    OCR_ENABLED: z
+      .enum(["true", "false"])
+      .default("true")
+      .transform((val) => val === "true"),
     MAX_ARCHIVE_UNCOMPRESSED_MB: z.coerce.number().int().min(1).max(500).default(100),
     MAX_ARCHIVE_ENTRIES: z.coerce.number().int().min(10).max(20000).default(2000),
     MAX_ARCHIVE_COMPRESSION_RATIO: z.coerce.number().int().min(10).max(1000).default(100),

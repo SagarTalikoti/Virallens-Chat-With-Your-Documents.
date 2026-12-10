@@ -1,11 +1,17 @@
 import type { FormatCategory, SourceLocation } from "@virallens/shared";
 import type { Readable } from "node:stream";
 
+export type ExtractedUnitContentType = "text" | "table" | "code" | "email" | "ocr_text";
+
 export interface ExtractionLimits {
+  maxFileSizeBytes: number;
   maxPdfPages: number;
   maxSpreadsheetSheets: number;
   maxPresentationSlides: number;
   maxExtractedChars: number;
+  maxArchiveUncompressedBytes: number;
+  maxArchiveEntries: number;
+  maxCompressionRatio: number;
 }
 
 export interface ExtractedTable {
@@ -15,6 +21,7 @@ export interface ExtractedTable {
 }
 
 export interface ExtractedUnit {
+  contentType: ExtractedUnitContentType;
   content: string;
   location: SourceLocation;
   sourceLabel: string;
@@ -41,10 +48,24 @@ export interface ExtractorInput {
   limits: ExtractionLimits;
 }
 
-/**
- * Common provider-independent ingestion contract.
- * Format-specific extractors will be registered in Stage 6+.
- */
+export class ExtractionError extends Error {
+  public readonly code: string;
+  public readonly retryable: boolean;
+  public readonly unsupported: boolean;
+
+  constructor(
+    code: string,
+    message: string,
+    options: { retryable?: boolean; unsupported?: boolean } = {}
+  ) {
+    super(message);
+    this.name = "ExtractionError";
+    this.code = code;
+    this.retryable = options.retryable ?? false;
+    this.unsupported = options.unsupported ?? false;
+  }
+}
+
 export interface FormatExtractor {
   readonly extractorName: string;
   readonly supportedFormats: readonly string[];
@@ -61,6 +82,7 @@ export interface OcrProvider {
     text: string;
     confidence?: number;
   }>;
+  terminate?(): Promise<void>;
 }
 
 export interface ExtractorRegistry {

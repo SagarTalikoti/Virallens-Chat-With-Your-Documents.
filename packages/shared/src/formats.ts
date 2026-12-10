@@ -95,7 +95,7 @@ export interface SupportedFormatSpec {
   readonly acceptedMimeTypes: readonly string[];
   readonly sourceLocationKind: SourceLocationKind;
   readonly requiresOcrPotentially: boolean;
-  readonly extractionPipelineStatus: "pending_ingestion_stage" | "ready";
+  readonly extractionPipelineStatus: "implemented" | "unsupported" | "pending_ingestion_stage";
 }
 
 export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
@@ -109,7 +109,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["application/pdf", "application/x-pdf"],
     sourceLocationKind: "page",
     requiresOcrPotentially: true,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
   {
     id: "docx",
@@ -123,7 +123,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     ],
     sourceLocationKind: "section",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
   {
     id: "doc",
@@ -138,7 +138,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     ],
     sourceLocationKind: "section",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
   {
     id: "txt",
@@ -149,7 +149,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["text/plain", "application/octet-stream"],
     sourceLocationKind: "structured_text",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
   {
     id: "rtf",
@@ -160,7 +160,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["application/rtf", "text/rtf", "application/octet-stream"],
     sourceLocationKind: "section",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
   {
     id: "odt",
@@ -171,7 +171,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["application/vnd.oasis.opendocument.text", "application/octet-stream"],
     sourceLocationKind: "section",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
 
   // 2. Spreadsheets
@@ -187,7 +187,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     ],
     sourceLocationKind: "sheet_row",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
   {
     id: "xls",
@@ -198,7 +198,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["application/vnd.ms-excel", "application/octet-stream"],
     sourceLocationKind: "sheet_row",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "unsupported",
   },
   {
     id: "csv",
@@ -209,7 +209,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["text/csv", "application/csv", "text/plain", "application/vnd.ms-excel"],
     sourceLocationKind: "sheet_row",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
   {
     id: "ods",
@@ -223,7 +223,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     ],
     sourceLocationKind: "sheet_row",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
 
   // 3. Presentations
@@ -239,7 +239,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     ],
     sourceLocationKind: "slide",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
   {
     id: "ppt",
@@ -250,7 +250,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["application/vnd.ms-powerpoint", "application/octet-stream"],
     sourceLocationKind: "slide",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "unsupported",
   },
   {
     id: "odp",
@@ -264,7 +264,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     ],
     sourceLocationKind: "slide",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
 
   // 4. Web and structured data
@@ -277,7 +277,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["text/html", "application/xhtml+xml", "text/plain"],
     sourceLocationKind: "structured_text",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
   {
     id: "xml",
@@ -288,7 +288,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["application/xml", "text/xml", "text/plain"],
     sourceLocationKind: "structured_text",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
   {
     id: "json",
@@ -299,7 +299,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["application/json", "text/json", "text/plain"],
     sourceLocationKind: "structured_text",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
   {
     id: "markdown",
@@ -310,7 +310,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["text/markdown", "text/x-markdown", "text/plain"],
     sourceLocationKind: "section",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
 
   // 5. Email
@@ -323,7 +323,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["message/rfc822", "text/plain", "application/octet-stream"],
     sourceLocationKind: "email_message",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
   {
     id: "msg",
@@ -334,7 +334,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["application/vnd.ms-outlook", "application/octet-stream"],
     sourceLocationKind: "email_message",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
 
   // 6. Images
@@ -347,7 +347,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["image/png"],
     sourceLocationKind: "ocr_image",
     requiresOcrPotentially: true,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
   {
     id: "jpeg",
@@ -358,7 +358,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["image/jpeg", "image/pjpeg"],
     sourceLocationKind: "ocr_image",
     requiresOcrPotentially: true,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
   {
     id: "tiff",
@@ -369,7 +369,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["image/tiff", "image/x-tiff"],
     sourceLocationKind: "ocr_image",
     requiresOcrPotentially: true,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
   {
     id: "webp",
@@ -380,7 +380,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["image/webp"],
     sourceLocationKind: "ocr_image",
     requiresOcrPotentially: true,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
 
   // 7. Source code
@@ -393,7 +393,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["text/javascript", "application/javascript", "text/plain"],
     sourceLocationKind: "code_lines",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
   {
     id: "ts",
@@ -404,7 +404,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["text/typescript", "application/typescript", "text/plain", "video/mp2t"],
     sourceLocationKind: "code_lines",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
   {
     id: "jsx",
@@ -415,7 +415,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["text/jsx", "text/javascript", "text/plain"],
     sourceLocationKind: "code_lines",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
   {
     id: "tsx",
@@ -426,7 +426,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["text/tsx", "text/typescript", "text/plain"],
     sourceLocationKind: "code_lines",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
   {
     id: "py",
@@ -437,7 +437,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["text/x-python", "application/x-python-code", "text/plain"],
     sourceLocationKind: "code_lines",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
   {
     id: "go",
@@ -448,7 +448,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["text/x-go", "text/plain"],
     sourceLocationKind: "code_lines",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
   {
     id: "java",
@@ -459,7 +459,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["text/x-java-source", "text/plain"],
     sourceLocationKind: "code_lines",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
   {
     id: "c",
@@ -470,7 +470,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["text/x-c", "text/plain"],
     sourceLocationKind: "code_lines",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
   {
     id: "cpp",
@@ -481,7 +481,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["text/x-c++src", "text/x-c", "text/plain"],
     sourceLocationKind: "code_lines",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
   {
     id: "sql",
@@ -492,7 +492,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["application/sql", "text/x-sql", "text/plain"],
     sourceLocationKind: "code_lines",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
   {
     id: "css",
@@ -503,7 +503,7 @@ export const SUPPORTED_FORMAT_SPECS: readonly SupportedFormatSpec[] = [
     acceptedMimeTypes: ["text/css", "text/plain"],
     sourceLocationKind: "code_lines",
     requiresOcrPotentially: false,
-    extractionPipelineStatus: "pending_ingestion_stage",
+    extractionPipelineStatus: "implemented",
   },
 ] as const;
 

@@ -121,7 +121,11 @@ async function readHeadSample(filePath: string, maxBytes: number): Promise<Buffe
   }
 }
 
-async function readTailSample(filePath: string, fileSize: number, maxBytes: number): Promise<Buffer> {
+async function readTailSample(
+  filePath: string,
+  fileSize: number,
+  maxBytes: number
+): Promise<Buffer> {
   const start = Math.max(0, fileSize - maxBytes);
   const length = fileSize - start;
   const handle = await fsp.open(filePath, "r");
@@ -174,9 +178,7 @@ async function inspectZipContainer(
   return new Promise((resolve, reject) => {
     yauzl.open(filePath, { lazyEntries: true, autoClose: true }, (openErr, zipfile) => {
       if (openErr || !zipfile) {
-        reject(
-          new BadRequestError("Corrupted or unreadable office archive.", "CORRUPTED_ARCHIVE")
-        );
+        reject(new BadRequestError("Corrupted or unreadable office archive.", "CORRUPTED_ARCHIVE"));
         return;
       }
 
@@ -319,10 +321,7 @@ async function inspectZipContainer(
           return;
         }
 
-        if (
-          hasWordDir &&
-          ctLower.includes("wordprocessingml.document")
-        ) {
+        if (hasWordDir && ctLower.includes("wordprocessingml.document")) {
           resolve({
             detectedFormat: "docx",
             entryCount,
@@ -491,7 +490,10 @@ export async function inspectUploadedFile(input: {
 
   const ext = extractSanitizedExtension(input.originalFilename);
   if (!ext) {
-    throw new BadRequestError("Uploaded file must include a supported file extension.", "MISSING_EXTENSION");
+    throw new BadRequestError(
+      "Uploaded file must include a supported file extension.",
+      "MISSING_EXTENSION"
+    );
   }
 
   if (DANGEROUS_EXTENSIONS.has(ext)) {
@@ -503,10 +505,7 @@ export async function inspectUploadedFile(input: {
 
   const declaredSpec = FORMAT_BY_EXTENSION.get(ext);
   if (!declaredSpec) {
-    throw new BadRequestError(
-      `Unsupported file extension ".${ext}".`,
-      "UNSUPPORTED_FILE_TYPE"
-    );
+    throw new BadRequestError(`Unsupported file extension ".${ext}".`, "UNSUPPORTED_FILE_TYPE");
   }
 
   const head = await readHeadSample(input.filePath, Math.min(stat.size, 8192));
@@ -552,7 +551,14 @@ export async function inspectUploadedFile(input: {
       );
     }
     detectedSpec = FORMAT_BY_ID.get(oleType) ?? declaredSpec;
-  } else if (binarySig === "pdf" || binarySig === "png" || binarySig === "jpeg" || binarySig === "tiff" || binarySig === "webp" || binarySig === "rtf") {
+  } else if (
+    binarySig === "pdf" ||
+    binarySig === "png" ||
+    binarySig === "jpeg" ||
+    binarySig === "tiff" ||
+    binarySig === "webp" ||
+    binarySig === "rtf"
+  ) {
     if (binarySig !== declaredSpec.id) {
       throw new BadRequestError(
         `File signature detected as "${binarySig}" does not match extension ".${ext}".`,

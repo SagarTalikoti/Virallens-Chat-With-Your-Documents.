@@ -7,9 +7,12 @@ import type {
   DocumentListQuery,
   DocumentListResponse,
   DocumentStatusResponse,
+  DocumentUnitsResponse,
+  RetryExtractionResponse,
   UploadDocumentResponse,
 } from "@virallens/shared";
 import { NotFoundError } from "../../lib/errors.js";
+import type { IngestionRepository } from "../ingestion/ingestion.repo.js";
 import { buildDocumentStorageKey, type StorageProvider } from "../storage/storage.types.js";
 import { inspectUploadedFile, type FileInspectionLimits } from "../uploads/file-inspector.js";
 import type { DocumentsRepository } from "./documents.repo.js";
@@ -35,7 +38,8 @@ export class DocumentsService {
     private readonly repo: DocumentsRepository,
     private readonly storage: StorageProvider,
     private readonly limits: FileInspectionLimits,
-    private readonly signedUrlTtlSeconds: number
+    private readonly signedUrlTtlSeconds: number,
+    private readonly ingestionRepo?: IngestionRepository
   ) {}
 
   async uploadDocument(input: {
@@ -163,6 +167,33 @@ export class DocumentsService {
     return {
       url,
       expiresInSeconds: this.signedUrlTtlSeconds,
+    };
+  }
+
+  async getExtractedUnits(userId: string, documentId: string): Promise<DocumentUnitsResponse> {
+    if (!this.ingestionRepo) {
+      throw new NotFoundError("Document not found.", "DOCUMENT_NOT_FOUND");
+    }
+    const res = await this.ingestionRepo.listExtractedUnitsForDocument(userId, documentId);
+    if (!res) {
+      throw new NotFoundError("Document not found.", "DOCUMENT_NOT_FOUND");
+    }
+    return {
+      ...res,
+      total: res.units.length,
+    };
+  }
+
+  async retryExtraction(userId: string, documentId: string): Promise<RetryExtractionResponse> {
+    if (!this.ingestionRepo) {
+      throw new NotFoundError("Document not found.", "DOCUMENT_NOT_FOUND");
+    }
+    const queued = await this.ingestionRepo.enqueueRetryForLatestVersion(userId, documentId);
+    return {
+      documentId: queued.documentId,
+      versionId: queued.versionId,
+      jobId: queued.jobId,
+      status: "pending",
     };
   }
 }

@@ -9,12 +9,14 @@ import {
   FORMAT_CATEGORY_LABELS,
   PROCESSING_STAGE_LABELS,
   type DocumentListItem,
+  type DocumentUnitsResponse,
   type FormatCategory,
 } from "@virallens/shared";
 import {
   AlertCircle,
   CheckCircle2,
   Download,
+  Eye,
   FileCode2,
   FileSpreadsheet,
   FileText,
@@ -22,13 +24,17 @@ import {
   Loader2,
   Mail,
   Presentation,
+  RotateCcw,
   Search,
   Upload,
+  X,
 } from "lucide-react";
 import {
   ApiRequestError,
   getDocumentDownloadEndpoint,
+  getDocumentExtractedUnits,
   listDocuments,
+  retryDocumentExtraction,
   uploadDocumentWithProgress,
 } from "@/lib/api-client";
 
@@ -79,6 +85,12 @@ export function DocumentWorkspace({ initialDocuments }: { initialDocuments: Docu
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [inspectedDoc, setInspectedDoc] = useState<{
+    title: string;
+    data: DocumentUnitsResponse;
+  } | null>(null);
+  const [inspectLoadingId, setInspectLoadingId] = useState<string | null>(null);
 
   async function refreshList(nextSearch: string, nextCategory: FormatCategory | "") {
     setLoadingList(true);
@@ -157,6 +169,36 @@ export function DocumentWorkspace({ initialDocuments }: { initialDocuments: Docu
     const file = event.dataTransfer.files[0];
     if (file) {
       void handleFileUpload(file);
+    }
+  }
+
+  async function handleRetry(docId: string) {
+    setUploadError(null);
+    setRetryingId(docId);
+    try {
+      await retryDocumentExtraction(docId);
+      await refreshList(search, category);
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        setUploadError(err.message);
+      }
+    } finally {
+      setRetryingId(null);
+    }
+  }
+
+  async function handleInspect(doc: DocumentListItem) {
+    setUploadError(null);
+    setInspectLoadingId(doc.id);
+    try {
+      const data = await getDocumentExtractedUnits(doc.id);
+      setInspectedDoc({ title: doc.title, data });
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        setUploadError(err.message);
+      }
+    } finally {
+      setInspectLoadingId(null);
     }
   }
 
@@ -350,11 +392,35 @@ export function DocumentWorkspace({ initialDocuments }: { initialDocuments: Docu
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-2.5">
+                    <div className="flex shrink-0 items-center gap-2">
                       <span className="inline-flex items-center rounded-full border border-line-subtle bg-surface-secondary px-2.5 py-0.5 text-xs font-medium text-ink-secondary">
                         {PROCESSING_STAGE_LABELS[v.processingStage]} · Extraction{" "}
                         {v.extractionStatus}
                       </span>
+
+                      {v.extractionStatus === "succeeded" ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleInspect(doc)}
+                          disabled={inspectLoadingId === doc.id}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-line-subtle bg-surface-page px-2.5 py-1.5 text-xs font-medium text-ink-primary transition-colors hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
+                        >
+                          <Eye className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
+                          <span>{inspectLoadingId === doc.id ? "Loading..." : "Extracted"}</span>
+                        </button>
+                      ) : null}
+
+                      {v.processingStage === "failed" && v.extractionStatus === "failed" ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleRetry(doc.id)}
+                          disabled={retryingId === doc.id}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-line-subtle bg-surface-page px-2.5 py-1.5 text-xs font-medium text-brand-primary transition-colors hover:bg-brand-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{retryingId === doc.id ? "Retrying..." : "Retry"}</span>
+                        </button>
+                      ) : null}
 
                       <a
                         href={getDocumentDownloadEndpoint(doc.id)}
@@ -371,6 +437,48 @@ export function DocumentWorkspace({ initialDocuments }: { initialDocuments: Docu
           )}
         </div>
       </section>
+
+      {inspectedDoc ? (
+        <section
+          aria-label="Extracted content preview"
+          className="rounded-lg border border-line-subtle bg-surface-secondary p-5"
+        >
+          <div className="flex items-center justify-between border-b border-line-subtle pb-3">
+            <div>
+              <h3 className="text-sm font-semibold text-ink-primary">
+                Extracted units: {inspectedDoc.title} (v{inspectedDoc.data.versionNumber})
+              </h3>
+              <p className="text-xs text-ink-secondary tabular-nums">
+                {inspectedDoc.data.total} extracted units with preserved source provenance
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setInspectedDoc(null)}
+              aria-label="Close extracted content preview"
+              className="rounded-md p-1 text-ink-secondary hover:bg-surface-page hover:text-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+          <div className="mt-4 max-h-96 space-y-3 overflow-y-auto">
+            {inspectedDoc.data.units.map((unit) => (
+              <div
+                key={unit.id}
+                className="rounded-md border border-line-subtle bg-surface-page p-3.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-secondary">
+                  <span className="font-medium text-brand-primary">{unit.sourceLabel}</span>
+                  <span className="uppercase">{unit.contentType}</span>
+                </div>
+                <pre className="mt-2 whitespace-pre-wrap break-words font-sans text-xs leading-5 text-ink-primary">
+                  {unit.content.slice(0, 1500)}
+                </pre>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
     </div>
   );
 }

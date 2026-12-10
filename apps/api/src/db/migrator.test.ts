@@ -9,7 +9,15 @@ describe("migration file loader", () => {
     const migrationsDir = path.resolve(import.meta.dirname, "../../migrations");
     const files = await loadMigrationFiles(migrationsDir);
 
-    expect(files.map((f) => f.version)).toEqual(["0001", "0002", "0003", "0004", "0005", "0006"]);
+    expect(files.map((f) => f.version)).toEqual([
+      "0001",
+      "0002",
+      "0003",
+      "0004",
+      "0005",
+      "0006",
+      "0007",
+    ]);
     for (const file of files) {
       expect(file.checksumSha256).toMatch(/^[a-f0-9]{64}$/);
       expect(file.sql.trim().length).toBeGreaterThan(0);

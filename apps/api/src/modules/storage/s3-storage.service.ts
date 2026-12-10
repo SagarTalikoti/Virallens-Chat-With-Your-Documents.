@@ -95,7 +95,9 @@ export class S3StorageProvider implements StorageProvider {
     const stream =
       res.Body instanceof Readable
         ? res.Body
-        : Readable.fromWeb(res.Body.transformToWebStream() as Parameters<typeof Readable.fromWeb>[0]);
+        : Readable.fromWeb(
+            res.Body.transformToWebStream() as Parameters<typeof Readable.fromWeb>[0]
+          );
 
     return {
       stream,
