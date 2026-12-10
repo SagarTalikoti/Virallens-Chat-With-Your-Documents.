@@ -2,6 +2,8 @@ import { createApp } from "./app.js";
 import { parseEnv } from "./config/env.js";
 import { checkDatabaseHealth, createDatabasePool, verifyDatabaseConnection } from "./lib/db.js";
 import { createLogger } from "./lib/logger.js";
+import { createEmbeddingProviderFromEnv } from "./modules/embeddings/embedding-provider.factory.js";
+import { createLlmProviderFromEnv } from "./modules/llm/llm-provider.factory.js";
 import { S3StorageProvider } from "./modules/storage/s3-storage.service.js";
 
 async function main(): Promise<void> {
@@ -44,6 +46,19 @@ async function main(): Promise<void> {
       },
       signedUrlTtlSeconds: env.SIGNED_URL_TTL_SECONDS,
       uploadRateLimitMax: env.UPLOAD_RATE_LIMIT_MAX,
+    },
+    rag: {
+      embeddingProvider: createEmbeddingProviderFromEnv(env),
+      llmProvider: createLlmProviderFromEnv(env),
+      retrievalConfig: {
+        vectorCandidates: env.RAG_VECTOR_CANDIDATES,
+        lexicalCandidates: env.RAG_LEXICAL_CANDIDATES,
+        finalTopK: env.RAG_FINAL_TOP_K,
+        rrfK: env.RAG_RRF_K,
+        minVectorSimilarity: env.RAG_MIN_VECTOR_SIMILARITY,
+        maxChunksPerDoc: env.RAG_MAX_CHUNKS_PER_DOC,
+      },
+      ragRateLimitMax: env.RAG_RATE_LIMIT_MAX,
     },
   });
 

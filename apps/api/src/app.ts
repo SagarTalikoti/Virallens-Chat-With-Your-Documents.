@@ -7,6 +7,7 @@ import pinoHttp from "pino-http";
 import type pino from "pino";
 import type { Pool } from "pg";
 import type { DatabaseHealth } from "./lib/db.js";
+import type { EmbeddingProvider, LlmProvider } from "./lib/ai/types.js";
 import { ForbiddenError, NotFoundError } from "./lib/errors.js";
 import { createCsrfOriginMiddleware } from "./middleware/csrf.js";
 import { createErrorHandler } from "./middleware/error-handler.js";
@@ -21,6 +22,16 @@ import { DocumentsService } from "./modules/documents/documents.service.js";
 import { createHealthRouter } from "./modules/health/health.routes.js";
 import { IndexingRepository } from "./modules/indexing/indexing.repo.js";
 import { IngestionRepository } from "./modules/ingestion/ingestion.repo.js";
+import { RagRepository } from "./modules/rag/rag.repo.js";
+import { createRagRouter } from "./modules/rag/rag.routes.js";
+import { RagService } from "./modules/rag/rag.service.js";
+import { HeuristicLexicalReranker } from "./modules/retrieval/reranker.js";
+import { RetrievalRepository } from "./modules/retrieval/retrieval.repo.js";
+import { HybridRetrievalService } from "./modules/retrieval/retrieval.service.js";
+import type {
+  HybridRetrievalConfig,
+  RerankerProvider,
+} from "./modules/retrieval/retrieval.types.js";
 import type { StorageProvider } from "./modules/storage/storage.types.js";
 import type { FileInspectionLimits } from "./modules/uploads/file-inspector.js";
 
@@ -42,6 +53,13 @@ export interface CreateAppOptions {
     limits: FileInspectionLimits;
     signedUrlTtlSeconds: number;
     uploadRateLimitMax: number;
+  };
+  rag?: {
+    embeddingProvider: EmbeddingProvider;
+    llmProvider: LlmProvider;
+    reranker?: RerankerProvider | null;
+    retrievalConfig: HybridRetrievalConfig;
+    ragRateLimitMax: number;
   };
 }
 
@@ -134,6 +152,33 @@ export function createApp(options: CreateAppOptions): Express {
           requireAuth,
           maxUploadBytes: options.documents.limits.maxUploadBytes,
           uploadRateLimitMax: options.documents.uploadRateLimitMax,
+        })
+      );
+    }
+
+    if (options.rag) {
+      const retrievalRepo = new RetrievalRepository(options.pool);
+      const retrievalService = new HybridRetrievalService(
+        retrievalRepo,
+        options.rag.embeddingProvider,
+        options.rag.reranker ?? new HeuristicLexicalReranker(),
+        options.logger,
+        options.rag.retrievalConfig
+      );
+      const ragRepo = new RagRepository(options.pool);
+      const ragService = new RagService(
+        ragRepo,
+        retrievalService,
+        options.rag.llmProvider,
+        options.logger
+      );
+
+      app.use(
+        "/api",
+        createRagRouter({
+          ragService,
+          requireAuth,
+          ragRateLimitMax: options.rag.ragRateLimitMax,
         })
       );
     }

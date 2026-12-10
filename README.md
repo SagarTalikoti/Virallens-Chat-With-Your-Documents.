@@ -2,7 +2,43 @@
 
 Grounded document intelligence platform built with Next.js App Router, Express + TypeScript, PostgreSQL (`pgvector`), and S3-compatible private object storage.
 
-> **Current Implementation Status**: Stage 7 (Chunking, Hosted Embeddings & Vector Indexing) is implemented on top of Stages 2–6. Hybrid retrieval, RAG answer generation, citations, and conversational chat UI will be implemented in Stages 8–9.
+> **Current Implementation Status**: Stage 8 (Hybrid Retrieval & Grounded RAG Answer Generation) is implemented on top of Stages 2–7. Full frontend chat workspace, citation highlighting in the PDF viewer, document replacement/deletion workflows, and Playwright E2E QA will follow in Stages 9–12.
+
+---
+
+## Hybrid Retrieval & Grounded RAG (Stage 8)
+
+ViralLens answers natural-language questions strictly from the authenticated user's active, ready document versions using hybrid dense + lexical PostgreSQL search, Reciprocal Rank Fusion (RRF), deterministic structural reranking, multi-signal evidence gating, untrusted-context isolation, and server-verified citations.
+
+### Retrieval, RRF, Reranking & Evidence Selection
+
+1. **Query Processing**: Whitespace/control characters are normalized without rewriting technical terms, numbers, or codes. `extractQueryAnchors()` extracts meaningful query terms and critical rare anchors (years, numeric figures, hyphenated SKUs/codes, acronyms) plus a sanitized `OR` `to_tsquery` expression for natural-language lexical recall alongside `websearch_to_tsquery`.
+2. **Scoped Hybrid Search (`RetrievalRepository`)**: Every PostgreSQL query runs inside a `READ ONLY` transaction (`SET LOCAL hnsw.ef_search = 100`) and filters strictly by:
+   `dc.user_id = $userId AND dv.is_active = true AND dv.processing_stage = 'ready' AND dv.embedding_status = 'succeeded' AND dc.embedding_status = 'completed' AND d.deleted_at IS NULL`.
+   Passing unauthorized or deleted `documentIds` fails closed (`404 DOCUMENT_NOT_FOUND`).
+3. **Reciprocal Rank Fusion (RRF) & Reranking**:
+   $$\text{RRF}(c) = \frac{1}{k + r_{\text{vector}}(c)} + \frac{1}{k + r_{\text{lexical}}(c)} \quad (k = \text{RAG\_RRF\_K} = 60)$$
+   Combined with `HeuristicLexicalReranker` (`RerankerProvider` abstraction) and intra-page overlapping-chunk deduplication.
+4. **Multi-Signal Evidence Gate (`selectEvidence`)**:
+   - Checks semantic cosine similarity (`RAG_MIN_VECTOR_SIMILARITY=0.28`), dual-branch agreement (`vectorRank` + `lexicalRank`), meaningful keyword coverage, and whether critical rare query anchors exist in retrieved chunks.
+   - If evidence is weak, missing critical anchors, or only non-ready documents exist, `RagService` short-circuits **before** calling the LLM and returns `"I couldn't find enough information in the selected document to answer that reliably."` with concrete limitation reasons.
+
+### Hosted LLM Providers & Prompt-Injection Defense
+
+- **Supported Hosted LLM Providers (`AI_PROVIDER`)**: OpenAI (`gpt-4.1-mini` default), Google Gemini (`x-goog-api-key` header), and Anthropic (`x-api-key` header), all with `AbortSignal.timeout`, exponential backoff on `429`/`5xx`, API key redaction, and fail-closed `LLM_NOT_CONFIGURED` when keys are absent.
+- **Defense-in-Depth Prompt Security (`rag-prompt.ts`)**:
+  - Scans chunks for instruction overrides, role hijacks, secret exfiltration, tool execution, and XML delimiter spoofing (`promptInjectionSignalsDetected`).
+  - Escapes `<` and `>` inside retrieved evidence before wrapping each passage inside `<evidence id="E1" ...>...</evidence>` within `<retrieved_sources>`.
+  - Instructs the model to return structured JSON referencing short handles (`E1..En`) and validates citations server-side against PostgreSQL rows (`citations` composite FKs). Unknown/fabricated handles are dropped, and uncited factual answers are rejected and downgraded to `insufficientEvidence = true`.
+
+### Stage 8 Endpoints & Configuration
+
+- `POST /api/rag/retrieve` — authenticated hybrid retrieval + evidence gate diagnostics without calling the LLM.
+- `POST /api/rag/ask` — authenticated, rate-limited grounded Q&A persisting `conversations`, `messages` (`evidence_status`, `insufficient_evidence`, `prompt_injection_detected`), and verified `citations`.
+- `GET /api/conversations` & `GET /api/conversations/:id` — owner-scoped conversation history with hydrated verified citations (`404` across tenants).
+- **Trade-offs**:
+  - Keeping ranking/reranking inside PostgreSQL (`pgvector` HNSW + `tsvector` GIN) + deterministic TypeScript scoring eliminates extra vector/rerank sidecars and local ML inference, at the cost of lower semantic ceiling than cross-encoder hosted rerankers (easily swappable via `RerankerProvider`).
+  - Pre-LLM rare-anchor gating prioritizes zero hallucination over permissive guessing when documents don't cover asked entities/years.
 
 ---
 
@@ -183,7 +219,7 @@ ViralLens uses **PostgreSQL 16** with the **`pgvector`** extension (`vector(1536
 
 ## Running & Inspecting Migrations
 
-Migrations live in `apps/api/migrations/` (`0001_*.sql` through `0008_*.sql`) and are executed in deterministic version order under a PostgreSQL advisory lock (`pg_advisory_lock`).
+Migrations live in `apps/api/migrations/` (`0001_*.sql` through `0009_*.sql`) and are executed in deterministic version order under a PostgreSQL advisory lock (`pg_advisory_lock`).
 
 - **Apply all pending migrations**:
   ```bash

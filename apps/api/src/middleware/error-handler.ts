@@ -4,6 +4,8 @@ import type pino from "pino";
 import { ZodError } from "zod";
 import type { ApiErrorEnvelope } from "@virallens/shared";
 import { AppError } from "../lib/errors.js";
+import { EmbeddingProviderError } from "../modules/embeddings/embedding-utils.js";
+import { LlmProviderError } from "../modules/llm/llm-utils.js";
 
 export function createErrorHandler(logger: pino.Logger) {
   return (err: unknown, req: Request, res: Response, _next: NextFunction): void => {
@@ -39,6 +41,25 @@ export function createErrorHandler(logger: pino.Logger) {
         logger.warn({ code: err.code, statusCode: err.statusCode, requestId }, err.message);
       }
       res.status(err.statusCode).json(payload);
+      return;
+    }
+
+    if (err instanceof LlmProviderError || err instanceof EmbeddingProviderError) {
+      const status =
+        err instanceof LlmProviderError && err.timedOut
+          ? 504
+          : err.notConfigured || err.retryable
+            ? 503
+            : 502;
+      const payload: ApiErrorEnvelope = {
+        error: {
+          code: err.code,
+          message: err.message,
+          requestId,
+        },
+      };
+      logger.warn({ code: err.code, statusCode: status, requestId }, err.message);
+      res.status(status).json(payload);
       return;
     }
 

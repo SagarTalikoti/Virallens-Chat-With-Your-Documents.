@@ -66,6 +66,16 @@ const EnvSchema = z
     EMBEDDING_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(30000),
     EMBEDDING_MAX_RETRIES: z.coerce.number().int().min(0).max(8).default(3),
 
+    RAG_VECTOR_CANDIDATES: z.coerce.number().int().min(5).max(100).default(25),
+    RAG_LEXICAL_CANDIDATES: z.coerce.number().int().min(5).max(100).default(25),
+    RAG_FINAL_TOP_K: z.coerce.number().int().min(1).max(20).default(8),
+    RAG_RRF_K: z.coerce.number().int().min(1).max(200).default(60),
+    RAG_MIN_VECTOR_SIMILARITY: z.coerce.number().min(0).max(0.99).default(0.28),
+    RAG_MAX_CHUNKS_PER_DOC: z.coerce.number().int().min(1).max(20).default(6),
+    RAG_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(1000).default(40),
+    LLM_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(35000),
+    LLM_MAX_RETRIES: z.coerce.number().int().min(0).max(8).default(2),
+
     AI_PROVIDER: z.enum(["openai", "gemini", "anthropic"]).default("openai"),
     EMBEDDING_PROVIDER: z.enum(["openai", "gemini"]).default("openai"),
     EMBEDDING_MODEL: z.string().min(1).default("text-embedding-3-small"),

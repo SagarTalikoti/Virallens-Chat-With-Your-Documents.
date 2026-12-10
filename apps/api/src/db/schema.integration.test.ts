@@ -59,12 +59,12 @@ describe.skipIf(!RUN_DB_TESTS)("PostgreSQL schema, pgvector, versioning, and job
     expect(initialStatus.every((m) => m.status === "pending")).toBe(true);
 
     const firstRun = await runMigrations(testPool, migrationsDir);
-    expect(firstRun.applied).toHaveLength(8);
+    expect(firstRun.applied).toHaveLength(9);
     expect(firstRun.alreadyApplied).toHaveLength(0);
 
     const secondRun = await runMigrations(testPool, migrationsDir);
     expect(secondRun.applied).toHaveLength(0);
-    expect(secondRun.alreadyApplied).toHaveLength(8);
+    expect(secondRun.alreadyApplied).toHaveLength(9);
 
     const postStatus = await getMigrationStatus(testPool, migrationsDir);
     expect(postStatus.every((m) => m.status === "applied" && m.checksumMatch === true)).toBe(true);
