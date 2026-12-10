@@ -17,6 +17,7 @@ describe("migration file loader", () => {
       "0005",
       "0006",
       "0007",
+      "0008",
     ]);
     for (const file of files) {
       expect(file.checksumSha256).toMatch(/^[a-f0-9]{64}$/);

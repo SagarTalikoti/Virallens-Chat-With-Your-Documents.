@@ -1,4 +1,4 @@
-import type { DocumentExtractedUnit, SourceLocation } from "@virallens/shared";
+import type { DocumentExtractedUnit, ExtractionStatus, SourceLocation } from "@virallens/shared";
 import type { Pool } from "pg";
 import { withTransaction } from "../../lib/db.js";
 import { BadRequestError, ConflictError, NotFoundError } from "../../lib/errors.js";
@@ -15,6 +15,7 @@ export interface ClaimedProcessingJob {
   originalFilename: string;
   fileExtension: string;
   detectedFormat: string;
+  extractionStatus: ExtractionStatus;
   fileSizeBytes: number;
 }
 
@@ -29,6 +30,7 @@ interface ClaimedJobRow {
   original_filename: string;
   file_extension: string;
   detected_format: string;
+  extraction_status: ExtractionStatus;
   file_size_bytes: string | number;
 }
 
@@ -93,7 +95,8 @@ export class IngestionRepository {
         await client.query(
           `UPDATE document_versions
            SET processing_stage = 'failed',
-               extraction_status = 'failed',
+               extraction_status = CASE WHEN extraction_status = 'succeeded' THEN 'succeeded' ELSE 'failed' END,
+               embedding_status = CASE WHEN extraction_status = 'succeeded' THEN 'failed' ELSE embedding_status END,
                error_message = 'Processing timed out repeatedly and exhausted retries.',
                processing_completed_at = NOW()
            WHERE id = $1 AND user_id = $2`,
@@ -143,6 +146,7 @@ export class IngestionRepository {
            d.original_filename,
            dv.file_extension,
            dv.detected_format,
+           dv.extraction_status,
            dv.file_size_bytes
          FROM updated_job uj
          JOIN document_versions dv
@@ -159,8 +163,9 @@ export class IngestionRepository {
 
       await client.query(
         `UPDATE document_versions
-         SET processing_stage = 'extracting_text',
-             extraction_status = 'processing',
+         SET processing_stage = CASE WHEN extraction_status = 'succeeded' THEN 'chunking' ELSE 'extracting_text' END,
+             extraction_status = CASE WHEN extraction_status = 'succeeded' THEN 'succeeded' ELSE 'processing' END,
+             embedding_status = CASE WHEN extraction_status = 'succeeded' THEN 'processing' ELSE embedding_status END,
              processing_started_at = COALESCE(processing_started_at, NOW()),
              error_message = NULL
          WHERE id = $1 AND user_id = $2`,
@@ -178,6 +183,7 @@ export class IngestionRepository {
         originalFilename: row.original_filename,
         fileExtension: row.file_extension,
         detectedFormat: row.detected_format,
+        extractionStatus: row.extraction_status,
         fileSizeBytes: Number(row.file_size_bytes),
       };
     });
@@ -189,8 +195,10 @@ export class IngestionRepository {
     versionId: string;
     userId: string;
     result: ExtractionResult;
-  }): Promise<void> {
-    await withTransaction(this.pool, async (client) => {
+    completeJob?: boolean;
+  }): Promise<{ skippedDeleted: boolean }> {
+    const completeJob = input.completeJob ?? true;
+    return withTransaction(this.pool, async (client) => {
       const docCheck = await client.query<{ deleted_at: Date | null }>(
         `SELECT deleted_at FROM documents WHERE id = $1 AND user_id = $2 FOR SHARE`,
         [input.documentId, input.userId]
@@ -206,7 +214,7 @@ export class IngestionRepository {
            WHERE id = $1 AND user_id = $2`,
           [input.jobId, input.userId]
         );
-        return;
+        return { skippedDeleted: true };
       }
 
       // Idempotent replacement of extracted units for this specific version only
@@ -262,17 +270,19 @@ export class IngestionRepository {
         extractedUnitCount: input.result.units.length,
       };
 
-      // Stage 6 completes extraction ('processing_pages' + extraction_status = 'succeeded');
-      // version remains is_active = false until Stage 7 chunking & embedding succeeds.
+      const nextStage = completeJob ? "processing_pages" : "chunking";
+
+      // Stage 6 completes extraction ('extraction_status = succeeded');
+      // version remains is_active = false until Stage 7 chunking & embedding completes cleanly.
       await client.query(
         `UPDATE document_versions
-         SET processing_stage = 'processing_pages',
+         SET processing_stage = $6,
              extraction_status = 'succeeded',
              page_count = COALESCE($3, page_count),
              extraction_warnings = $4::jsonb,
              extraction_metadata = extraction_metadata || $5::jsonb,
              error_message = NULL,
-             processing_completed_at = NOW()
+             processing_completed_at = CASE WHEN $7::boolean THEN NOW() ELSE NULL END
          WHERE id = $1 AND user_id = $2`,
         [
           input.versionId,
@@ -280,20 +290,26 @@ export class IngestionRepository {
           input.result.pageCount ?? null,
           JSON.stringify(mergedWarnings),
           JSON.stringify(mergedMetadata),
+          nextStage,
+          completeJob,
         ]
       );
 
-      await client.query(
-        `UPDATE processing_jobs
-         SET status = 'completed',
-             locked_at = NULL,
-             locked_by = NULL,
-             completed_at = NOW(),
-             error_code = NULL,
-             error_message = NULL
-         WHERE id = $1 AND user_id = $2`,
-        [input.jobId, input.userId]
-      );
+      if (completeJob) {
+        await client.query(
+          `UPDATE processing_jobs
+           SET status = 'completed',
+               locked_at = NULL,
+               locked_by = NULL,
+               completed_at = NOW(),
+               error_code = NULL,
+               error_message = NULL
+           WHERE id = $1 AND user_id = $2`,
+          [input.jobId, input.userId]
+        );
+      }
+
+      return { skippedDeleted: false };
     });
   }
 
@@ -433,8 +449,9 @@ export class IngestionRepository {
 
         await client.query(
           `UPDATE document_versions
-           SET processing_stage = 'uploaded',
-               extraction_status = 'pending',
+           SET processing_stage = CASE WHEN extraction_status = 'succeeded' THEN 'chunking' ELSE 'uploaded' END,
+               extraction_status = CASE WHEN extraction_status = 'succeeded' THEN 'succeeded' ELSE 'pending' END,
+               embedding_status = 'pending',
                error_message = NULL,
                processing_completed_at = NULL
            WHERE id = $1 AND user_id = $2`,

@@ -2,6 +2,7 @@ import type {
   DocumentListItem,
   DocumentListQuery,
   DocumentVersionSummary,
+  EmbeddingStatus,
   ExtractionStatus,
   FormatCategory,
   ProcessingStage,
@@ -24,6 +25,11 @@ interface DocumentVersionRow {
   page_count: number | null;
   processing_stage: ProcessingStage;
   extraction_status: ExtractionStatus;
+  embedding_status?: EmbeddingStatus;
+  embedding_provider?: string | null;
+  embedding_model?: string | null;
+  embedding_dimensions?: number | null;
+  chunk_count?: number;
   is_active: boolean;
   error_message: string | null;
   extraction_warnings: string[];
@@ -58,6 +64,11 @@ function mapVersionRow(row: DocumentVersionRow): DocumentVersionSummary {
     pageCount: row.page_count,
     processingStage: row.processing_stage,
     extractionStatus: row.extraction_status,
+    embeddingStatus: row.embedding_status ?? "pending",
+    embeddingProvider: row.embedding_provider ?? null,
+    embeddingModel: row.embedding_model ?? null,
+    embeddingDimensions: row.embedding_dimensions ?? null,
+    chunkCount: row.chunk_count ?? 0,
     isActive: row.is_active,
     errorMessage: row.error_message,
     extractionWarnings: Array.isArray(row.extraction_warnings) ? row.extraction_warnings : [],

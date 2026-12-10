@@ -19,6 +19,7 @@ import { DocumentsRepository } from "./modules/documents/documents.repo.js";
 import { createDocumentsRouter } from "./modules/documents/documents.routes.js";
 import { DocumentsService } from "./modules/documents/documents.service.js";
 import { createHealthRouter } from "./modules/health/health.routes.js";
+import { IndexingRepository } from "./modules/indexing/indexing.repo.js";
 import { IngestionRepository } from "./modules/ingestion/ingestion.repo.js";
 import type { StorageProvider } from "./modules/storage/storage.types.js";
 import type { FileInspectionLimits } from "./modules/uploads/file-inspector.js";
@@ -116,12 +117,14 @@ export function createApp(options: CreateAppOptions): Express {
     if (options.documents) {
       const documentsRepo = new DocumentsRepository(options.pool);
       const ingestionRepo = new IngestionRepository(options.pool);
+      const indexingRepo = new IndexingRepository(options.pool);
       const documentsService = new DocumentsService(
         documentsRepo,
         options.documents.storage,
         options.documents.limits,
         options.documents.signedUrlTtlSeconds,
-        ingestionRepo
+        ingestionRepo,
+        indexingRepo
       );
 
       app.use(

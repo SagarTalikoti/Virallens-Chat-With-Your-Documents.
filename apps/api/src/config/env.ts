@@ -59,6 +59,13 @@ const EnvSchema = z
     WORKER_POLL_INTERVAL_MS: z.coerce.number().int().min(250).max(60000).default(2000),
     WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(2),
 
+    CHUNK_TARGET_TOKENS: z.coerce.number().int().min(100).max(2000).default(450),
+    CHUNK_MAX_TOKENS: z.coerce.number().int().min(150).max(4000).default(600),
+    CHUNK_OVERLAP_TOKENS: z.coerce.number().int().min(0).max(500).default(80),
+    EMBEDDING_BATCH_SIZE: z.coerce.number().int().min(1).max(256).default(32),
+    EMBEDDING_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(30000),
+    EMBEDDING_MAX_RETRIES: z.coerce.number().int().min(0).max(8).default(3),
+
     AI_PROVIDER: z.enum(["openai", "gemini", "anthropic"]).default("openai"),
     EMBEDDING_PROVIDER: z.enum(["openai", "gemini"]).default("openai"),
     EMBEDDING_MODEL: z.string().min(1).default("text-embedding-3-small"),
@@ -74,6 +81,20 @@ const EnvSchema = z
         code: z.ZodIssueCode.custom,
         path: ["SESSION_SECRET"],
         message: "SESSION_SECRET must be at least 32 characters in production",
+      });
+    }
+    if (data.CHUNK_TARGET_TOKENS > data.CHUNK_MAX_TOKENS) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["CHUNK_TARGET_TOKENS"],
+        message: "CHUNK_TARGET_TOKENS cannot exceed CHUNK_MAX_TOKENS",
+      });
+    }
+    if (data.CHUNK_OVERLAP_TOKENS >= data.CHUNK_TARGET_TOKENS) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["CHUNK_OVERLAP_TOKENS"],
+        message: "CHUNK_OVERLAP_TOKENS must be strictly less than CHUNK_TARGET_TOKENS",
       });
     }
   });

@@ -2,7 +2,52 @@
 
 Grounded document intelligence platform built with Next.js App Router, Express + TypeScript, PostgreSQL (`pgvector`), and S3-compatible private object storage.
 
-> **Current Implementation Status**: Stage 6 (Multi-Format Extraction & Durable Processing Worker) is implemented on top of Stages 2–5. Chunking, embeddings, pgvector indexing, hybrid retrieval, and RAG chat will be implemented in Stages 7–8.
+> **Current Implementation Status**: Stage 7 (Chunking, Hosted Embeddings & Vector Indexing) is implemented on top of Stages 2–6. Hybrid retrieval, RAG answer generation, citations, and conversational chat UI will be implemented in Stages 8–9.
+
+---
+
+## Chunking, Hosted Embeddings & Vector Indexing (Stage 7)
+
+The indexing pipeline (`DocumentChunkerService`, `OpenAiEmbeddingProvider` / `GeminiEmbeddingProvider`, `DocumentIndexingService`, and `IndexingRepository`) converts persisted Stage 6 `document_extracted_units` into structure-aware chunks with pgvector cosine-distance indexing (`vector(1536)` HNSW).
+
+### Structure-Preserving Chunking Strategy
+
+- **Configurable bounds**: `CHUNK_TARGET_TOKENS=450`, `CHUNK_MAX_TOKENS=600`, `CHUNK_OVERLAP_TOKENS=80` (with intra-boundary overlap only).
+- **Format-aware boundaries**:
+  - **PDF**: Never merges across page boundaries; preserves `page_number` and keeps Markdown tables intact or row-split with repeated headers.
+  - **Presentations (`pptx`, `odp`)**: Never merges across `slideNumber` boundaries.
+  - **Spreadsheets & Tables (`xlsx`, `csv`, `ods`, DOCX/HTML/PDF tables)**: Keeps complete tables intact within `CHUNK_MAX_TOKENS`, or splits by whole rows while repeating the table header row and updating exact `rowStart..rowEnd` provenance.
+  - **Documents & Web Data (`docx`, `doc`, `odt`, `rtf`, `markdown`, `html`)**: Coalesces consecutive prose paragraphs sharing the exact same heading/section up to `CHUNK_TARGET_TOKENS` without crossing headings or tables.
+  - **Source Code (`js`, `ts`, `py`, `go`, etc.)**: Splits along blank lines / complete lines while tracking exact `lineStart..lineEnd` and overlap lines.
+- **Chunk metadata (`0008_chunking_and_embeddings.sql`)**: Every `document_chunks` row stores `id`, `user_id`, `document_id`, `version_id`, `chunk_index`, `page_number`, `section_title`, `content`, `content_hash` (SHA-256), `token_count`, `source_location`, `source_label`, `embedding_status` (`pending` | `completed` | `failed`), `embedding_provider`, `embedding_model`, `embedding_dimensions`, `tsv` (`tsvector`), and `embedding` (`vector(1536)`).
+
+### Embedding Provider, Model & Dimensions
+
+- **Default provider & model**: **OpenAI (`EMBEDDING_PROVIDER=openai`)**, model **`text-embedding-3-small`**, **`1536` dimensions** — matching PostgreSQL's `document_chunks.embedding vector(1536)` HNSW index (`vector_cosine_ops`) directly with strong cost/retrieval balance and native `dimensions` enforcement.
+- **Alternative provider**: **Google Gemini (`EMBEDDING_PROVIDER=gemini`)** (e.g., `gemini-embedding-001` configured with `outputDimensionality: 1536`) using `x-goog-api-key` headers (never URL query parameters).
+- **Resilience & Dimension Safety**:
+  - Startup and indexing fail loudly if `EMBEDDING_DIMENSIONS` does not match PostgreSQL `document_chunks.embedding` (`EMBEDDING_SCHEMA_DIMENSION_MISMATCH`).
+  - Rejects mismatched vector counts, wrong vector lengths, or non-finite values (`NaN`/`Infinity`).
+  - Batched requests (`EMBEDDING_BATCH_SIZE=32`) with bounded timeouts (`EMBEDDING_TIMEOUT_MS=30000`) and exponential backoff + `Retry-After` handling on HTTP `429` / `5xx` (`EMBEDDING_MAX_RETRIES=3`), redacting API keys from error output.
+  - Idempotent partial batch recovery: completed chunks (`embedding_status = 'completed'` with matching `content_hash`, `embedding_provider`, `embedding_model`, `embedding_dimensions`) are reused on retry, and incompatible models are never mixed within a version.
+  - Missing hosted API keys fail explicitly (`EMBEDDING_NOT_CONFIGURED`) rather than generating placeholder vectors or falsely marking a version active.
+- **Atomic Version Activation & Inspection**:
+  - A document version transitions to `processing_stage = 'ready'`, `embedding_status = 'succeeded'`, and `is_active = true` only after 100% of its chunks are persisted and embedded. Failed replacement indexing preserves any prior active version untouched.
+  - `GET /api/documents/:id/chunks` — returns chunk metadata, hashes, provenance (`sourceLocation`), and `embeddingStatus` strictly scoped to the authenticated owner (raw vectors are not exposed).
+
+| Variable                | Purpose                                          | Default                  |
+| :---------------------- | :----------------------------------------------- | :----------------------- |
+| `EMBEDDING_PROVIDER`    | Hosted embedding provider (`openai` \| `gemini`) | `openai`                 |
+| `EMBEDDING_MODEL`       | Hosted embedding model identifier                | `text-embedding-3-small` |
+| `EMBEDDING_DIMENSIONS`  | Vector dimension matching pgvector schema        | `1536`                   |
+| `OPENAI_API_KEY`        | Server-side OpenAI API key                       | Blank in `.env.example`  |
+| `GEMINI_API_KEY`        | Server-side Gemini API key                       | Blank in `.env.example`  |
+| `CHUNK_TARGET_TOKENS`   | Soft target chunk token size                     | `450`                    |
+| `CHUNK_MAX_TOKENS`      | Hard maximum chunk token size                    | `600`                    |
+| `CHUNK_OVERLAP_TOKENS`  | Intra-boundary chunk overlap tokens              | `80`                     |
+| `EMBEDDING_BATCH_SIZE`  | Chunks embedded per API batch                    | `32`                     |
+| `EMBEDDING_TIMEOUT_MS`  | Per-request hosted API timeout (ms)              | `30000`                  |
+| `EMBEDDING_MAX_RETRIES` | Max retries on 429/5xx/network errors            | `3`                      |
 
 ---
 
@@ -138,7 +183,7 @@ ViralLens uses **PostgreSQL 16** with the **`pgvector`** extension (`vector(1536
 
 ## Running & Inspecting Migrations
 
-Migrations live in `apps/api/migrations/` (`0001_*.sql` through `0005_*.sql`) and are executed in deterministic version order under a PostgreSQL advisory lock (`pg_advisory_lock`).
+Migrations live in `apps/api/migrations/` (`0001_*.sql` through `0008_*.sql`) and are executed in deterministic version order under a PostgreSQL advisory lock (`pg_advisory_lock`).
 
 - **Apply all pending migrations**:
   ```bash

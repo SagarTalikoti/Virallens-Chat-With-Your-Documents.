@@ -13,6 +13,21 @@ export const EXTRACTION_STATUSES = [
 export const ExtractionStatusSchema = z.enum(EXTRACTION_STATUSES);
 export type ExtractionStatus = z.infer<typeof ExtractionStatusSchema>;
 
+export const EMBEDDING_STATUSES = [
+  "pending",
+  "processing",
+  "succeeded",
+  "failed",
+  "skipped",
+] as const;
+
+export const EmbeddingStatusSchema = z.enum(EMBEDDING_STATUSES);
+export type EmbeddingStatus = z.infer<typeof EmbeddingStatusSchema>;
+
+export const CHUNK_EMBEDDING_STATUSES = ["pending", "completed", "failed"] as const;
+export const ChunkEmbeddingStatusSchema = z.enum(CHUNK_EMBEDDING_STATUSES);
+export type ChunkEmbeddingStatus = z.infer<typeof ChunkEmbeddingStatusSchema>;
+
 export const DocumentVersionSummarySchema = z.object({
   id: z.string().uuid(),
   versionNumber: z.number().int().min(1),
@@ -26,6 +41,11 @@ export const DocumentVersionSummarySchema = z.object({
   pageCount: z.number().int().min(1).nullable(),
   processingStage: ProcessingStageSchema,
   extractionStatus: ExtractionStatusSchema,
+  embeddingStatus: EmbeddingStatusSchema.optional().default("pending"),
+  embeddingProvider: z.string().nullable().optional(),
+  embeddingModel: z.string().nullable().optional(),
+  embeddingDimensions: z.number().int().positive().nullable().optional(),
+  chunkCount: z.number().int().nonnegative().optional().default(0),
   isActive: z.boolean(),
   errorMessage: z.string().nullable(),
   extractionWarnings: z.array(z.string()),
@@ -62,6 +82,8 @@ export const DocumentStatusResponseSchema = z.object({
   versionNumber: z.number().int().min(1),
   processingStage: ProcessingStageSchema,
   extractionStatus: ExtractionStatusSchema,
+  embeddingStatus: EmbeddingStatusSchema.optional().default("pending"),
+  chunkCount: z.number().int().nonnegative().optional().default(0),
   detectedFormat: z.string(),
   formatCategory: FormatCategorySchema,
   isActive: z.boolean(),
@@ -117,6 +139,36 @@ export const RetryExtractionResponseSchema = z.object({
   jobId: z.string().uuid(),
   status: z.literal("pending"),
 });
+
+export const DocumentChunkSummarySchema = z.object({
+  id: z.string().uuid(),
+  chunkIndex: z.number().int().nonnegative(),
+  pageNumber: z.number().int().min(1),
+  sectionTitle: z.string().nullable(),
+  content: z.string(),
+  contentHash: z.string(),
+  tokenCount: z.number().int().nonnegative(),
+  embeddingStatus: ChunkEmbeddingStatusSchema,
+  embeddingProvider: z.string().nullable(),
+  embeddingModel: z.string().nullable(),
+  embeddingDimensions: z.number().int().positive().nullable(),
+  sourceLocation: SourceLocationSchema,
+  sourceLabel: z.string(),
+  metadata: z.record(z.unknown()),
+  createdAt: z.string(),
+});
+
+export const DocumentChunksResponseSchema = z.object({
+  documentId: z.string().uuid(),
+  versionId: z.string().uuid(),
+  versionNumber: z.number().int().min(1),
+  embeddingStatus: EmbeddingStatusSchema,
+  chunks: z.array(DocumentChunkSummarySchema),
+  total: z.number().int().nonnegative(),
+});
+
+export type DocumentChunkSummary = z.infer<typeof DocumentChunkSummarySchema>;
+export type DocumentChunksResponse = z.infer<typeof DocumentChunksResponseSchema>;
 
 export type DocumentVersionSummary = z.infer<typeof DocumentVersionSummarySchema>;
 export type DocumentListItem = z.infer<typeof DocumentListItemSchema>;

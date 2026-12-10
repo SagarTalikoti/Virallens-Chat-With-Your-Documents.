@@ -1,6 +1,10 @@
 import { parseEnv } from "./config/env.js";
 import { createDatabasePool, verifyDatabaseConnection } from "./lib/db.js";
 import { createLogger } from "./lib/logger.js";
+import { DocumentChunkerService } from "./modules/chunking/chunker.service.js";
+import { createEmbeddingProviderFromEnv } from "./modules/embeddings/embedding-provider.factory.js";
+import { IndexingRepository } from "./modules/indexing/indexing.repo.js";
+import { DocumentIndexingService } from "./modules/indexing/indexing.service.js";
 import { IngestionRepository } from "./modules/ingestion/ingestion.repo.js";
 import { IngestionWorkerService } from "./modules/ingestion/ingestion-worker.service.js";
 import { TesseractOcrProvider } from "./modules/ingestion/ocr/tesseract-ocr.provider.js";
@@ -26,6 +30,22 @@ async function main(): Promise<void> {
   const ocrProvider = env.OCR_ENABLED ? new TesseractOcrProvider() : null;
   const registry = createDefaultExtractorRegistry({ ocrProvider });
   const repo = new IngestionRepository(pool);
+  const indexingRepo = new IndexingRepository(pool);
+  const chunker = new DocumentChunkerService({
+    targetTokens: env.CHUNK_TARGET_TOKENS,
+    maxTokens: env.CHUNK_MAX_TOKENS,
+    overlapTokens: env.CHUNK_OVERLAP_TOKENS,
+  });
+  const embeddingProvider = createEmbeddingProviderFromEnv(env);
+  const indexingService = new DocumentIndexingService(
+    indexingRepo,
+    chunker,
+    embeddingProvider,
+    logger,
+    { embeddingBatchSize: env.EMBEDDING_BATCH_SIZE }
+  );
+  await indexingService.verifySchemaCompatibility();
+
   const worker = new IngestionWorkerService(repo, storage, registry, logger, {
     limits: {
       maxFileSizeBytes: env.MAX_UPLOAD_MB * 1024 * 1024,
@@ -37,6 +57,8 @@ async function main(): Promise<void> {
       maxArchiveEntries: env.MAX_ARCHIVE_ENTRIES,
       maxCompressionRatio: env.MAX_ARCHIVE_COMPRESSION_RATIO,
     },
+    indexingRepo,
+    indexingService,
   });
 
   await worker.recoverStaleJobs(300);
@@ -47,9 +69,12 @@ async function main(): Promise<void> {
       pollIntervalMs: env.WORKER_POLL_INTERVAL_MS,
       concurrency: env.WORKER_CONCURRENCY,
       ocrEnabled: env.OCR_ENABLED,
+      embeddingProvider: embeddingProvider.providerName,
+      embeddingModel: embeddingProvider.modelName,
+      embeddingDimensions: embeddingProvider.dimensions,
       supportedFormats: registry.listSupportedFormats().length,
     },
-    "ViralLens extraction worker running"
+    "ViralLens extraction and indexing worker running"
   );
 
   let stopping = false;

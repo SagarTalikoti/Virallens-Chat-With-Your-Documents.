@@ -3,6 +3,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import type {
+  DocumentChunksResponse,
   DocumentDetailResponse,
   DocumentListQuery,
   DocumentListResponse,
@@ -12,6 +13,7 @@ import type {
   UploadDocumentResponse,
 } from "@virallens/shared";
 import { NotFoundError } from "../../lib/errors.js";
+import type { IndexingRepository } from "../indexing/indexing.repo.js";
 import type { IngestionRepository } from "../ingestion/ingestion.repo.js";
 import { buildDocumentStorageKey, type StorageProvider } from "../storage/storage.types.js";
 import { inspectUploadedFile, type FileInspectionLimits } from "../uploads/file-inspector.js";
@@ -39,7 +41,8 @@ export class DocumentsService {
     private readonly storage: StorageProvider,
     private readonly limits: FileInspectionLimits,
     private readonly signedUrlTtlSeconds: number,
-    private readonly ingestionRepo?: IngestionRepository
+    private readonly ingestionRepo?: IngestionRepository,
+    private readonly indexingRepo?: IndexingRepository
   ) {}
 
   async uploadDocument(input: {
@@ -130,6 +133,8 @@ export class DocumentsService {
       versionNumber: latest.versionNumber,
       processingStage: latest.processingStage,
       extractionStatus: latest.extractionStatus,
+      embeddingStatus: latest.embeddingStatus,
+      chunkCount: latest.chunkCount,
       detectedFormat: latest.detectedFormat,
       formatCategory: latest.formatCategory,
       isActive: latest.isActive,
@@ -194,6 +199,20 @@ export class DocumentsService {
       versionId: queued.versionId,
       jobId: queued.jobId,
       status: "pending",
+    };
+  }
+
+  async getDocumentChunks(userId: string, documentId: string): Promise<DocumentChunksResponse> {
+    if (!this.indexingRepo) {
+      throw new NotFoundError("Document not found.", "DOCUMENT_NOT_FOUND");
+    }
+    const res = await this.indexingRepo.listChunksForDocument(userId, documentId);
+    if (!res) {
+      throw new NotFoundError("Document not found.", "DOCUMENT_NOT_FOUND");
+    }
+    return {
+      ...res,
+      total: res.chunks.length,
     };
   }
 }
