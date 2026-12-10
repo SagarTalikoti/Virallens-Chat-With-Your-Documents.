@@ -1,355 +1,317 @@
+import crypto from "node:crypto";
 import path from "node:path";
-import {
-  ApiErrorEnvelopeSchema,
-  AuthResponseSchema,
-  LogoutResponseSchema,
-} from "@virallens/shared";
 import type { Express } from "express";
 import type { Pool } from "pg";
 import request from "supertest";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { AuthResponseSchema, DeleteAccountResponseSchema } from "@virallens/shared";
 import { createApp } from "../../app.js";
+import { createClerkClient } from "@clerk/express";
 import { runMigrations } from "../../db/migrator.js";
 import { checkDatabaseHealth, createDatabasePool } from "../../lib/db.js";
 import { createLogger } from "../../lib/logger.js";
-import { hashSessionToken } from "./session.service.js";
-
-const BASE_DATABASE_URL =
-  process.env.DATABASE_URL ??
-  "postgresql://virallens:virallens_dev_password@localhost:5433/virallens";
+import {
+  createClerkTestKeyPair,
+  createStaticProfileResolver,
+  signClerkTestJwt,
+  signClerkWebhookPayload,
+} from "../../test/clerk-test-helpers.js";
+import type {
+  PutObjectInput,
+  StorageProvider,
+  StoredObjectStream,
+} from "../storage/storage.types.js";
+import { Readable } from "node:stream";
 
 const RUN_DB_TESTS = process.env.RUN_DB_TESTS === "1";
-const ALLOWED_ORIGIN = "http://localhost:3000";
-const COOKIE_NAME = "virallens_session";
-const SESSION_SECRET = "test-session-secret-minimum-32-characters-long";
+const TEST_PK = "pk_test_Y2xlcmsuZXhhbXBsZS5jb20k";
+const TEST_SK = "sk_test_example_secret_key";
+const WEBHOOK_SECRET = `whsec_${crypto.randomBytes(24).toString("base64")}`;
 
-function buildDbUrl(baseUrl: string, databaseName: string): string {
-  const parsed = new URL(baseUrl);
-  parsed.pathname = `/${databaseName}`;
-  return parsed.toString();
-}
-
-function extractSessionCookie(setCookieHeader: string[] | string | undefined): string {
-  const cookies = Array.isArray(setCookieHeader)
-    ? setCookieHeader
-    : setCookieHeader
-      ? [setCookieHeader]
-      : [];
-  const match = cookies.find((c) => c.startsWith(`${COOKIE_NAME}=`));
-  if (!match) {
-    throw new Error(`Missing ${COOKIE_NAME} cookie in Set-Cookie header`);
-  }
-  return match;
-}
-
-describe.skipIf(!RUN_DB_TESTS)("Authentication & session security integration", () => {
-  const testDbName = `virallens_auth_test_${Date.now()}`;
-  const migrationsDir = path.resolve(import.meta.dirname, "../../../migrations");
-  const logger = createLogger("silent");
-  let adminPool: Pool;
-  let testPool: Pool;
-  let app: Express;
-
-  beforeAll(async () => {
-    adminPool = createDatabasePool(buildDbUrl(BASE_DATABASE_URL, "postgres"), 2);
-    await adminPool.query(`CREATE DATABASE ${testDbName}`);
-    testPool = createDatabasePool(buildDbUrl(BASE_DATABASE_URL, testDbName), 6);
-    await runMigrations(testPool, migrationsDir);
-
-    app = createApp({
-      corsOrigin: ALLOWED_ORIGIN,
-      logger,
-      checkReadiness: () => checkDatabaseHealth(testPool),
-      pool: testPool,
-      auth: {
-        sessionSecret: SESSION_SECRET,
-        cookieName: COOKIE_NAME,
-        sessionTtlHours: 24,
-        isProduction: false,
-        rateLimitWindowMs: 60_000,
-        rateLimitMax: 50,
-      },
-    });
-  });
-
-  afterAll(async () => {
-    if (testPool) {
-      await testPool.end();
-    }
-    if (adminPool) {
-      await adminPool.query(
-        `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`,
-        [testDbName]
+function createInMemoryStorage(): StorageProvider & { objects: Map<string, Buffer> } {
+  const objects = new Map<string, Buffer>();
+  return {
+    providerName: "s3",
+    objects,
+    ensureBucketExists: () => Promise.resolve(),
+    putObject: (input: PutObjectInput) => {
+      const buf = Buffer.isBuffer(input.body) ? input.body : Buffer.alloc(0);
+      objects.set(input.key, Buffer.from(buf));
+      return Promise.resolve();
+    },
+    getObjectStream: (key: string): Promise<StoredObjectStream> => {
+      const buf = objects.get(key);
+      if (!buf) {
+        return Promise.reject(new Error(`Missing object ${key}`));
+      }
+      return Promise.resolve({
+        stream: Readable.from(buf),
+        contentType: "application/pdf",
+        contentLength: buf.length,
+      });
+    },
+    deleteObject: (key: string) => {
+      objects.delete(key);
+      return Promise.resolve();
+    },
+    getSignedDownloadUrl: (key: string) => Promise.resolve(`http://private-s3.local/${key}`),
+    headObject: (key: string) => {
+      const buf = objects.get(key);
+      return Promise.resolve(
+        buf ? { contentLength: buf.length, contentType: "application/pdf" } : null
       );
-      await adminPool.query(`DROP DATABASE IF EXISTS ${testDbName}`);
-      await adminPool.end();
-    }
-  });
+    },
+  };
+}
 
-  it("registers a user with Argon2id hash, HttpOnly cookie, and no passwordHash in response", async () => {
-    const res = await request(app).post("/auth/register").set("Origin", ALLOWED_ORIGIN).send({
-      name: "Alice Mercer",
-      email: "Alice@Example.com",
-      password: "Password123",
+function getBaseAdminUrl(): string {
+  const configured =
+    process.env.DATABASE_URL ??
+    "postgresql://virallens:virallens_dev_password@localhost:5433/virallens";
+  const url = new URL(configured);
+  url.pathname = "/postgres";
+  return url.toString();
+}
+
+describe.skipIf(!RUN_DB_TESTS)(
+  "Clerk authentication, legacy migration, and account cleanup",
+  () => {
+    const testDbName = `virallens_clerk_auth_${Date.now()}`;
+    const keyPair = createClerkTestKeyPair();
+    const logger = createLogger("silent");
+    const storage = createInMemoryStorage();
+    const deleteClerkUserSpy = vi.fn(() => Promise.resolve({ id: "deleted" }));
+
+    let adminPool: Pool;
+    let testPool: Pool;
+    let app: Express;
+
+    beforeAll(async () => {
+      adminPool = createDatabasePool(getBaseAdminUrl(), 2, logger);
+      await adminPool.query(`CREATE DATABASE "${testDbName}"`);
+
+      const dbUrl = new URL(getBaseAdminUrl());
+      dbUrl.pathname = `/${testDbName}`;
+      testPool = createDatabasePool(dbUrl.toString(), 5, logger);
+
+      const migrationsDir = path.resolve(import.meta.dirname, "../../../migrations");
+      await runMigrations(testPool, migrationsDir);
+
+      const fakeClerkClient = createClerkClient({
+        publishableKey: TEST_PK,
+        secretKey: TEST_SK,
+      });
+      fakeClerkClient.users.deleteUser =
+        deleteClerkUserSpy as unknown as typeof fakeClerkClient.users.deleteUser;
+
+      app = createApp({
+        corsOrigin: "http://localhost:3000",
+        logger,
+        checkReadiness: () => checkDatabaseHealth(testPool),
+        pool: testPool,
+        auth: {
+          clerkPublishableKey: TEST_PK,
+          clerkSecretKey: TEST_SK,
+          clerkJwtKey: keyPair.publicKeyPem,
+          clerkWebhookSecret: WEBHOOK_SECRET,
+          clerkClient: fakeClerkClient,
+          resolveClerkProfile: createStaticProfileResolver({
+            user_2aliceClerk01: {
+              id: "user_2aliceClerk01",
+              email: "alice@example.com",
+              emailVerified: true,
+              name: "Alice Smith",
+            },
+            user_2bobClerk01: {
+              id: "user_2bobClerk01",
+              email: "bob@example.com",
+              emailVerified: true,
+              name: "Bob Jones",
+            },
+            user_2migratedLegacy01: {
+              id: "user_2migratedLegacy01",
+              email: "legacy@example.com",
+              emailVerified: true,
+              name: "Migrated Legacy",
+            },
+            user_2unverifiedAttack: {
+              id: "user_2unverifiedAttack",
+              email: "victim@example.com",
+              emailVerified: false,
+              name: "Attacker",
+            },
+          }),
+        },
+        documents: {
+          storage,
+          limits: {
+            maxUploadBytes: 5 * 1024 * 1024,
+            maxArchiveUncompressedBytes: 10 * 1024 * 1024,
+            maxArchiveEntries: 500,
+            maxCompressionRatio: 100,
+          },
+          signedUrlTtlSeconds: 60,
+          uploadRateLimitMax: 100,
+        },
+      });
+    }, 30_000);
+
+    afterAll(async () => {
+      if (testPool) await testPool.end();
+      if (adminPool) {
+        await adminPool.query(
+          `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`,
+          [testDbName]
+        );
+        await adminPool.query(`DROP DATABASE IF EXISTS "${testDbName}"`);
+        await adminPool.end();
+      }
     });
 
-    expect(res.status).toBe(201);
-    const parsed = AuthResponseSchema.parse(res.body);
-    expect(parsed.user.name).toBe("Alice Mercer");
-    expect(parsed.user.email).toBe("alice@example.com");
-    const rawBody = res.body as { user: Record<string, unknown> };
-    expect(rawBody.user.passwordHash).toBeUndefined();
-    expect(rawBody.user.password_hash).toBeUndefined();
+    it("verifies Clerk JWTs on /api/auth/me and rejects unauthenticated or invalid tokens", async () => {
+      expect((await request(app).get("/api/auth/me")).status).toBe(401);
 
-    const setCookie = extractSessionCookie(res.headers["set-cookie"]);
-    expect(setCookie).toContain("HttpOnly");
-    expect(setCookie).toContain("SameSite=Lax");
-    expect(setCookie).toContain("Path=/");
+      const expired = signClerkTestJwt(keyPair, {
+        userId: "user_2aliceClerk01",
+        expiresInSeconds: -60,
+      });
+      expect(
+        (await request(app).get("/api/auth/me").set("Authorization", `Bearer ${expired}`)).status
+      ).toBe(401);
 
-    // Verify Argon2id password hash and hashed session token stored in PostgreSQL
-    const userRow = await testPool.query<{ password_hash: string }>(
-      `SELECT password_hash FROM users WHERE email = 'alice@example.com'`
-    );
-    expect(userRow.rows[0]?.password_hash.startsWith("$argon2id$")).toBe(true);
+      const token = signClerkTestJwt(keyPair, {
+        userId: "user_2aliceClerk01",
+        authorizedParty: "http://localhost:3000",
+      });
+      const res = await request(app)
+        .get("/api/auth/me")
+        .set("Authorization", `Bearer ${token}`)
+        .set("X-User-Id", "user_2bobClerk01");
 
-    const rawToken = decodeURIComponent(setCookie.split(";")[0]!.split("=").slice(1).join("="));
-    const expectedHash = hashSessionToken(rawToken, SESSION_SECRET);
-    const sessionRow = await testPool.query<{ token_hash: string }>(
-      `SELECT token_hash FROM sessions WHERE token_hash = $1`,
-      [expectedHash]
-    );
-    expect(sessionRow.rows).toHaveLength(1);
-  });
-
-  it("sets Secure attribute on session cookie when isProduction is true", async () => {
-    const prodApp = createApp({
-      corsOrigin: ALLOWED_ORIGIN,
-      logger,
-      checkReadiness: () => checkDatabaseHealth(testPool),
-      pool: testPool,
-      auth: {
-        sessionSecret: SESSION_SECRET,
-        cookieName: COOKIE_NAME,
-        sessionTtlHours: 24,
-        isProduction: true,
-        rateLimitWindowMs: 60_000,
-        rateLimitMax: 50,
-      },
+      expect(res.status).toBe(200);
+      const parsed = AuthResponseSchema.parse(res.body);
+      expect(parsed.user.id).toBe("user_2aliceClerk01");
+      expect(parsed.user.email).toBe("alice@example.com");
     });
 
-    const res = await request(prodApp).post("/auth/register").set("Origin", ALLOWED_ORIGIN).send({
-      name: "Prod Cookie User",
-      email: "prodcookie@example.com",
-      password: "Password123",
+    it("migrates legacy UUID user relationships safely on verified-email Clerk sign-in without losing data", async () => {
+      const legacyId = crypto.randomUUID();
+      const docId = crypto.randomUUID();
+      const versionId = crypto.randomUUID();
+
+      await testPool.query(
+        `INSERT INTO users (id, email, name, password_hash, auth_provider)
+       VALUES ($1, 'legacy@example.com', 'Old Legacy', NULL, 'legacy')`,
+        [legacyId]
+      );
+      await testPool.query(
+        `INSERT INTO documents (id, user_id, title, original_filename)
+       VALUES ($1, $2, 'Legacy Doc', 'legacy.pdf')`,
+        [docId, legacyId]
+      );
+      await testPool.query(
+        `INSERT INTO document_versions (id, document_id, user_id, version_number, storage_key, mime_type, file_size_bytes, sha256, processing_stage, is_active)
+       VALUES ($1, $2, $3, 1, $4, 'application/pdf', 100, $5, 'ready', true)`,
+        [versionId, docId, legacyId, `users/${legacyId}/legacy.pdf`, "a".repeat(64)]
+      );
+      await testPool.query(`UPDATE documents SET active_version_id = $1 WHERE id = $2`, [
+        versionId,
+        docId,
+      ]);
+
+      const token = signClerkTestJwt(keyPair, { userId: "user_2migratedLegacy01" });
+      const meRes = await request(app).get("/api/auth/me").set("Authorization", `Bearer ${token}`);
+      expect(meRes.status).toBe(200);
+      expect((meRes.body as { user: { id: string } }).user.id).toBe("user_2migratedLegacy01");
+
+      const docsRes = await request(app)
+        .get("/api/documents")
+        .set("Authorization", `Bearer ${token}`);
+      expect(docsRes.status).toBe(200);
+      expect((docsRes.body as { documents: Array<{ id: string }> }).documents).toHaveLength(1);
     });
 
-    expect(res.status).toBe(201);
-    const setCookie = extractSessionCookie(res.headers["set-cookie"]);
-    expect(setCookie).toContain("HttpOnly");
-    expect(setCookie).toContain("Secure");
-    expect(setCookie).toContain("SameSite=Lax");
-  });
+    it("refuses to link legacy user data when Clerk email is unverified", async () => {
+      const victimId = crypto.randomUUID();
+      await testPool.query(
+        `INSERT INTO users (id, email, name, password_hash, auth_provider)
+       VALUES ($1, 'victim@example.com', 'Victim User', NULL, 'legacy')`,
+        [victimId]
+      );
 
-  it("rejects duplicate email registration (case-insensitive)", async () => {
-    const res = await request(app).post("/auth/register").set("Origin", ALLOWED_ORIGIN).send({
-      name: "Duplicate Alice",
-      email: "ALICE@example.com",
-      password: "Password123",
+      const token = signClerkTestJwt(keyPair, { userId: "user_2unverifiedAttack" });
+      const res = await request(app).get("/api/auth/me").set("Authorization", `Bearer ${token}`);
+      expect(res.status).toBe(403);
     });
 
-    expect(res.status).toBe(409);
-    const err = ApiErrorEnvelopeSchema.parse(res.body);
-    expect(err.error.code).toBe("EMAIL_ALREADY_EXISTS");
-  });
+    it("enforces cross-user isolation and supports account self-deletion & Clerk webhook cleanup", async () => {
+      const aliceToken = signClerkTestJwt(keyPair, { userId: "user_2aliceClerk01" });
+      const bobToken = signClerkTestJwt(keyPair, { userId: "user_2bobClerk01" });
 
-  it("returns identical generic error for wrong password and unknown email", async () => {
-    const wrongPass = await request(app)
-      .post("/auth/login")
-      .set("Origin", ALLOWED_ORIGIN)
-      .send({ email: "alice@example.com", password: "WrongPassword99" });
+      expect(
+        (await request(app).get("/api/auth/me").set("Authorization", `Bearer ${bobToken}`)).status
+      ).toBe(200);
 
-    const unknownEmail = await request(app)
-      .post("/auth/login")
-      .set("Origin", ALLOWED_ORIGIN)
-      .send({ email: "nobody@example.com", password: "WrongPassword99" });
+      const docId = crypto.randomUUID();
+      const verId = crypto.randomUUID();
+      const aliceKey = `users/user_2aliceClerk01/documents/${docId}/${verId}.pdf`;
+      await storage.putObject({
+        key: aliceKey,
+        body: Buffer.from("pdf"),
+        contentType: "application/pdf",
+        contentLength: 3,
+      });
+      await testPool.query(
+        `INSERT INTO documents (id, user_id, title, original_filename) VALUES ($1, 'user_2aliceClerk01', 'Alice Secret', 'secret.pdf')`,
+        [docId]
+      );
+      await testPool.query(
+        `INSERT INTO document_versions (id, document_id, user_id, version_number, storage_key, mime_type, file_size_bytes, sha256, processing_stage, is_active)
+       VALUES ($1, $2, 'user_2aliceClerk01', 1, $3, 'application/pdf', 3, $4, 'ready', true)`,
+        [verId, docId, aliceKey, "b".repeat(64)]
+      );
 
-    expect(wrongPass.status).toBe(401);
-    expect(unknownEmail.status).toBe(401);
-    const errWrong = ApiErrorEnvelopeSchema.parse(wrongPass.body);
-    const errUnknown = ApiErrorEnvelopeSchema.parse(unknownEmail.body);
-    expect(errWrong.error.code).toBe("INVALID_CREDENTIALS");
-    expect(errUnknown.error.code).toBe("INVALID_CREDENTIALS");
-    expect(errWrong.error.message).toBe(errUnknown.error.message);
-  });
+      // Bob cannot view Alice's document
+      expect(
+        (
+          await request(app)
+            .get(`/api/documents/${docId}`)
+            .set("Authorization", `Bearer ${bobToken}`)
+        ).status
+      ).toBe(404);
 
-  it("authenticates /auth/me, prevents session fixation on login, and revokes on logout", async () => {
-    const login1 = await request(app)
-      .post("/auth/login")
-      .set("Origin", ALLOWED_ORIGIN)
-      .send({ email: "alice@example.com", password: "Password123" });
-    expect(login1.status).toBe(200);
-    const cookie1 = extractSessionCookie(login1.headers["set-cookie"]).split(";")[0]!;
+      // Alice deletes her own account via DELETE /api/auth/account
+      const delRes = await request(app)
+        .delete("/api/auth/account")
+        .set("Origin", "http://localhost:3000")
+        .set("Authorization", `Bearer ${aliceToken}`);
+      expect(delRes.status).toBe(200);
+      const parsedDel = DeleteAccountResponseSchema.parse(delRes.body);
+      expect(parsedDel.deletedDocumentCount).toBe(1);
+      expect(parsedDel.storageCleanupQueued).toBe(true);
+      expect(deleteClerkUserSpy).toHaveBeenCalledWith("user_2aliceClerk01");
 
-    const meRes = await request(app).get("/auth/me").set("Cookie", cookie1);
-    expect(meRes.status).toBe(200);
-    expect(AuthResponseSchema.parse(meRes.body).user.email).toBe("alice@example.com");
+      expect(
+        (await testPool.query(`SELECT id FROM users WHERE id = 'user_2aliceClerk01'`)).rows
+      ).toHaveLength(0);
+      expect(
+        (await testPool.query(`SELECT id FROM documents WHERE user_id = 'user_2aliceClerk01'`)).rows
+      ).toHaveLength(0);
 
-    // Re-login sending cookie1 must revoke cookie1 and issue a brand-new cookie2
-    const login2 = await request(app)
-      .post("/auth/login")
-      .set("Origin", ALLOWED_ORIGIN)
-      .set("Cookie", cookie1)
-      .send({ email: "alice@example.com", password: "Password123" });
-    expect(login2.status).toBe(200);
-    const cookie2 = extractSessionCookie(login2.headers["set-cookie"]).split(";")[0]!;
-    expect(cookie2).not.toBe(cookie1);
-
-    // Old session cookie1 must now be rejected
-    const oldMe = await request(app).get("/auth/me").set("Cookie", cookie1);
-    expect(oldMe.status).toBe(401);
-
-    // New session cookie2 works, then revokes cleanly on logout
-    const logoutRes = await request(app)
-      .post("/auth/logout")
-      .set("Origin", ALLOWED_ORIGIN)
-      .set("Cookie", cookie2);
-    expect(logoutRes.status).toBe(200);
-    expect(LogoutResponseSchema.parse(logoutRes.body)).toEqual({ ok: true });
-
-    const afterLogout = await request(app).get("/auth/me").set("Cookie", cookie2);
-    expect(afterLogout.status).toBe(401);
-  });
-
-  it("rejects unauthenticated /auth/me and expired sessions", async () => {
-    const unauth = await request(app).get("/auth/me");
-    expect(unauth.status).toBe(401);
-
-    const login = await request(app)
-      .post("/auth/login")
-      .set("Origin", ALLOWED_ORIGIN)
-      .send({ email: "alice@example.com", password: "Password123" });
-    const cookiePair = extractSessionCookie(login.headers["set-cookie"]).split(";")[0]!;
-    const rawToken = decodeURIComponent(cookiePair.split("=").slice(1).join("="));
-    const tokenHash = hashSessionToken(rawToken, SESSION_SECRET);
-
-    await testPool.query(
-      `UPDATE sessions SET expires_at = NOW() - INTERVAL '1 minute' WHERE token_hash = $1`,
-      [tokenHash]
-    );
-
-    const expiredRes = await request(app).get("/auth/me").set("Cookie", cookiePair);
-    expect(expiredRes.status).toBe(401);
-  });
-
-  it("enforces cross-user session isolation and revokes all user sessions without affecting others", async () => {
-    const bobReg = await request(app)
-      .post("/auth/register")
-      .set("Origin", ALLOWED_ORIGIN)
-      .send({ name: "Bob Vance", email: "bob@example.com", password: "Password123" });
-    expect(bobReg.status).toBe(201);
-    const bobCookie = extractSessionCookie(bobReg.headers["set-cookie"]).split(";")[0]!;
-
-    const aliceLogin1 = await request(app)
-      .post("/auth/login")
-      .set("Origin", ALLOWED_ORIGIN)
-      .send({ email: "alice@example.com", password: "Password123" });
-    const aliceLogin2 = await request(app)
-      .post("/auth/login")
-      .set("Origin", ALLOWED_ORIGIN)
-      .send({ email: "alice@example.com", password: "Password123" });
-
-    const aliceCookie1 = extractSessionCookie(aliceLogin1.headers["set-cookie"]).split(";")[0]!;
-    const aliceCookie2 = extractSessionCookie(aliceLogin2.headers["set-cookie"]).split(";")[0]!;
-
-    const aliceMe = await request(app).get("/auth/me").set("Cookie", aliceCookie1);
-    const bobMe = await request(app).get("/auth/me").set("Cookie", bobCookie);
-    expect(AuthResponseSchema.parse(aliceMe.body).user.email).toBe("alice@example.com");
-    expect(AuthResponseSchema.parse(bobMe.body).user.email).toBe("bob@example.com");
-
-    // Alice revokes all her sessions; both Alice cookies fail, Bob stays active
-    const logoutAll = await request(app)
-      .post("/auth/logout-all")
-      .set("Origin", ALLOWED_ORIGIN)
-      .set("Cookie", aliceCookie1);
-    expect(logoutAll.status).toBe(200);
-    const logoutAllBody = LogoutResponseSchema.parse(logoutAll.body);
-    expect(logoutAllBody.revokedCount).toBeGreaterThanOrEqual(2);
-
-    expect((await request(app).get("/auth/me").set("Cookie", aliceCookie1)).status).toBe(401);
-    expect((await request(app).get("/auth/me").set("Cookie", aliceCookie2)).status).toBe(401);
-    expect((await request(app).get("/auth/me").set("Cookie", bobCookie)).status).toBe(200);
-  });
-
-  it("enforces CSRF origin and missing-origin protections on cookie mutations", async () => {
-    const login = await request(app)
-      .post("/auth/login")
-      .set("Origin", ALLOWED_ORIGIN)
-      .send({ email: "bob@example.com", password: "Password123" });
-    const bobCookie = extractSessionCookie(login.headers["set-cookie"]).split(";")[0]!;
-
-    // Cross-origin Origin header rejected by CORS/origin validation
-    const badOrigin = await request(app)
-      .post("/auth/logout")
-      .set("Origin", "https://evil.example")
-      .set("Cookie", bobCookie);
-    expect(badOrigin.status).toBe(403);
-    expect(ApiErrorEnvelopeSchema.parse(badOrigin.body).error.code).toBe("CORS_ORIGIN_FORBIDDEN");
-
-    // Cross-origin Referer header (without Origin) rejected by CSRF middleware
-    const badReferer = await request(app)
-      .post("/auth/logout")
-      .set("Referer", "https://evil.example/csrf")
-      .set("Cookie", bobCookie);
-    expect(badReferer.status).toBe(403);
-    expect(ApiErrorEnvelopeSchema.parse(badReferer.body).error.code).toBe("CSRF_ORIGIN_MISMATCH");
-
-    // Cookie-authenticated mutation without Origin, Referer, or X-Requested-With rejected
-    const missingOrigin = await request(app).post("/auth/logout").set("Cookie", bobCookie);
-    expect(missingOrigin.status).toBe(403);
-    expect(ApiErrorEnvelopeSchema.parse(missingOrigin.body).error.code).toBe(
-      "CSRF_PROTECTION_REQUIRED"
-    );
-
-    // Valid Origin succeeds
-    const validLogout = await request(app)
-      .post("/auth/logout")
-      .set("Origin", ALLOWED_ORIGIN)
-      .set("Cookie", bobCookie);
-    expect(validLogout.status).toBe(200);
-  });
-
-  it("enforces rate limiting on /auth/login and /auth/register", async () => {
-    const strictApp = createApp({
-      corsOrigin: ALLOWED_ORIGIN,
-      logger,
-      checkReadiness: () => checkDatabaseHealth(testPool),
-      pool: testPool,
-      auth: {
-        sessionSecret: SESSION_SECRET,
-        cookieName: COOKIE_NAME,
-        sessionTtlHours: 24,
-        isProduction: false,
-        rateLimitWindowMs: 60_000,
-        rateLimitMax: 2,
-      },
+      // Bob account deleted via Clerk webhook `user.deleted`
+      const webhookSigned = signClerkWebhookPayload(
+        { type: "user.deleted", data: { id: "user_2bobClerk01" } },
+        WEBHOOK_SECRET
+      );
+      const webhookRes = await request(app)
+        .post("/api/webhooks/clerk")
+        .set("Content-Type", "application/json")
+        .set(webhookSigned.headers)
+        .send(webhookSigned.rawBody);
+      expect(webhookRes.status).toBe(200);
+      expect(
+        (await testPool.query(`SELECT id FROM users WHERE id = 'user_2bobClerk01'`)).rows
+      ).toHaveLength(0);
     });
-
-    const r1 = await request(strictApp)
-      .post("/auth/login")
-      .set("Origin", ALLOWED_ORIGIN)
-      .send({ email: "nobody@example.com", password: "WrongPassword1" });
-    const r2 = await request(strictApp)
-      .post("/auth/login")
-      .set("Origin", ALLOWED_ORIGIN)
-      .send({ email: "nobody@example.com", password: "WrongPassword1" });
-    const r3 = await request(strictApp)
-      .post("/auth/login")
-      .set("Origin", ALLOWED_ORIGIN)
-      .send({ email: "nobody@example.com", password: "WrongPassword1" });
-
-    expect(r1.status).toBe(401);
-    expect(r2.status).toBe(401);
-    expect(r3.status).toBe(429);
-    expect(ApiErrorEnvelopeSchema.parse(r3.body).error.code).toBe("RATE_LIMIT_EXCEEDED");
-  });
-});
+  }
+);

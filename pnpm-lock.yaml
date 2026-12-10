@@ -265,6 +265,9 @@ importers:
       "@aws-sdk/s3-request-presigner":
         specifier: ^3.1187.0
         version: 3.1187.0
+      "@clerk/express":
+        specifier: ^2.1.106
+        version: 2.1.106(express@4.22.3(supports-color@8.1.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       "@kenjiuno/msgreader":
         specifier: ^1.29.0
         version: 1.29.0
@@ -274,9 +277,6 @@ importers:
       "@virallens/shared":
         specifier: workspace:*
         version: link:../../packages/shared
-      argon2:
-        specifier: ^0.45.2
-        version: 0.45.2
       cheerio:
         specifier: ^1.2.0
         version: 1.2.0
@@ -325,6 +325,9 @@ importers:
       pino-http:
         specifier: ^10.4.0
         version: 10.5.0
+      svix:
+        specifier: ^2.11.2
+        version: 2.11.2
       tesseract.js:
         specifier: ^7.0.0
         version: 7.0.0
@@ -386,6 +389,9 @@ importers:
 
   apps/web:
     dependencies:
+      "@clerk/nextjs":
+        specifier: ^7.12.4
+        version: 7.12.4(next@15.5.29(@types/node@22.20.7)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       "@fontsource-variable/inter":
         specifier: ^5.3.1
         version: 5.3.1
@@ -580,16 +586,72 @@ packages:
       }
     engines: { node: ">=18.0.0" }
 
+  "@clerk/backend@3.37.0":
+    resolution:
+      {
+        integrity: sha512-XrC1mU6YpTd/GR/0wC80x8Z+WSFqdmo2mysIWe5OS4pdXH3U+l/PrCTdLNKp2ffATg+vAeOX19epeqtr+xJWjA==,
+      }
+    engines: { node: ">=20.9.0" }
+
+  "@clerk/express@2.1.106":
+    resolution:
+      {
+        integrity: sha512-S3VLk1B2YprO//kP6E2e506LTXj43c/GuaFrNK2E5Ewyo04oa0rxl9MpM95bYTKm5xlwyz7k8UjgykKqWWa+KA==,
+      }
+    engines: { node: ">=20.9.0" }
+    peerDependencies:
+      express: ^4.17.0 || ^5.0.0
+
+  "@clerk/mosaic@0.18.0":
+    resolution:
+      {
+        integrity: sha512-txBdNVYeMoHiO13XLpZz1DzhyuW2wPa0z1vPoRmrpTi1bi/4RLaFddaJ/e2tYw0MiAAiZTWPy7PvhbchtjL8Mg==,
+      }
+    engines: { node: ">=20.9.0" }
+    peerDependencies:
+      react: ^18.0.0 || ~19.0.3 || ~19.1.4 || ~19.2.3 || ~19.3.0-0
+      react-dom: ^18.0.0 || ~19.0.3 || ~19.1.4 || ~19.2.3 || ~19.3.0-0
+
+  "@clerk/nextjs@7.12.4":
+    resolution:
+      {
+        integrity: sha512-4vDMxOVSSR1iSSb6YwI+R6vp2gLpA+IyujhKMHoSJ0vg1XiGahDnHprbR7MEQLhei6TVxr8FbYY4P9Mf0PKOow==,
+      }
+    engines: { node: ">=20.9.0" }
+    peerDependencies:
+      next: ^15.2.8 || ^15.3.8 || ^15.4.10 || ^15.5.9 || ^15.6.0-0 || ^16.0.10 || ^16.1.0-0
+      react: ^18.0.0 || ~19.0.3 || ~19.1.4 || ~19.2.3 || ~19.3.0-0
+      react-dom: ^18.0.0 || ~19.0.3 || ~19.1.4 || ~19.2.3 || ~19.3.0-0
+
+  "@clerk/react@6.20.1":
+    resolution:
+      {
+        integrity: sha512-++G/32CH21hbFiKUxR3I+HXrWDlpxPWhcSB7bhf3mryLcJSxJHqjf7s6RlEeHKhbi0leEnq8mkWbty3PFK74uA==,
+      }
+    engines: { node: ">=20.9.0" }
+    peerDependencies:
+      react: ^18.0.0 || ~19.0.3 || ~19.1.4 || ~19.2.3 || ~19.3.0-0
+      react-dom: ^18.0.0 || ~19.0.3 || ~19.1.4 || ~19.2.3 || ~19.3.0-0
+
+  "@clerk/shared@4.53.0":
+    resolution:
+      {
+        integrity: sha512-fbpVahNF7PS3qx6j0YNnQMFrplhty1w0xjcRxI9OVJ4pwPyYT1DwXTYxtxKveHouYrtCC19eOc/zcJy52eCG3w==,
+      }
+    engines: { node: ">=20.9.0" }
+    peerDependencies:
+      react: ^18.0.0 || ~19.0.3 || ~19.1.4 || ~19.2.3 || ~19.3.0-0
+      react-dom: ^18.0.0 || ~19.0.3 || ~19.1.4 || ~19.2.3 || ~19.3.0-0
+    peerDependenciesMeta:
+      react:
+        optional: true
+      react-dom:
+        optional: true
+
   "@emnapi/runtime@1.11.3":
     resolution:
       {
         integrity: sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA==,
-      }
-
-  "@epic-web/invariant@1.0.0":
-    resolution:
-      {
-        integrity: sha512-lrTPqgvfFQtR/eY/qkIzp98OGdNJu0m5ji3q/nJI8v3SXkRKEnWiOxMmbvcSoAIzv/cGiuvRy57k4suKQSAdwA==,
       }
 
   "@esbuild/aix-ppc64@0.28.2":
@@ -901,6 +963,42 @@ packages:
     resolution:
       {
         integrity: sha512-uRsLYksqpbDmWaSmzvJcuApSEe38+6NQZBUsuAyMZKqHxH0g1wcJgsKUvN3WC8tewaqFjBMMGrkHmC+T7k8LvA==,
+      }
+
+  "@floating-ui/core@1.8.0":
+    resolution:
+      {
+        integrity: sha512-0CIZ5itps/8x7BG8dEIhs53BvCUH2PCoogtakwRTut+Arm58sJooJ0AuZhLw2HJYIR5cMLNPBSS728sPho2khQ==,
+      }
+
+  "@floating-ui/dom@1.8.0":
+    resolution:
+      {
+        integrity: sha512-yXSrzeHZBTZadLOlfyhCkJHNeLJnHRnRInwdZ40L7ZiaAtrBwoYlsDrX3v5zB1Utk7CLfzcOVnVVWoXEky7Ceg==,
+      }
+
+  "@floating-ui/react-dom@2.1.9":
+    resolution:
+      {
+        integrity: sha512-JDjEFGCpImxDCA7JJKviA0M9+RtmJdj0m/NVU5IMgBK+AmZouAQQ7/+2GLH0GXXY0YMw9oXPB8hKdbPYg5QLYg==,
+      }
+    peerDependencies:
+      react: ">=16.8.0"
+      react-dom: ">=16.8.0"
+
+  "@floating-ui/react@0.27.20":
+    resolution:
+      {
+        integrity: sha512-CMqMy7OaXl9W0eq1Uy7L7i2Y/anPvHmFmESd2CEw0t5YvZhcVCeo4MBevAmswRllX7Y2dEidA4ozGPunLSTQpw==,
+      }
+    peerDependencies:
+      react: ">=17.0.0"
+      react-dom: ">=17.0.0"
+
+  "@floating-ui/utils@0.2.12":
+    resolution:
+      {
+        integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==,
       }
 
   "@fontsource-variable/inter@5.3.1":
@@ -1464,13 +1562,6 @@ packages:
         integrity: sha512-XO7cAxhnTZl0Yggq6jOgjiOHhbgcO4NqFqwSmQpjK3b6TEE6Uj/jfSk6wzYyemh3+I0sHirKSetjQwn5cZktFw==,
       }
 
-  "@phc/format@1.0.0":
-    resolution:
-      {
-        integrity: sha512-m7X9U6BG2+J+R1lSOdCiITLLrxm+cWlNI3HUFA92oLO77ObGNzaKdh8pMLqdZcshtkKuV84olNNXDfMc4FezBQ==,
-      }
-    engines: { node: ">=10" }
-
   "@pinojs/redact@0.4.0":
     resolution:
       {
@@ -1752,6 +1843,12 @@ packages:
     resolution:
       {
         integrity: sha512-JQ5TuMi45Owi4/BIMAJBoSQoOJu12oOk/gADqlcUL9JEdHB8vyjUSsxqeNXnmXHjYKMi2WcYtezGEEhqUI/E2g==,
+      }
+
+  "@tanstack/query-core@5.108.7":
+    resolution:
+      {
+        integrity: sha512-xtKF9iDnfshAv9PCytGLAjt7CmZASPhDLa+7CacrrvvAo4ZEMyIlYxM0hcXHsWjoMzbLuPlqcgungQibpaDsyA==,
       }
 
   "@tesseract.js-data/eng@1.0.0":
@@ -2190,13 +2287,6 @@ packages:
       {
         integrity: sha512-PYjyFOLKQ9y57JvQ6QLo8dAgNqswh8M1RMJYdQduT6xbWSgK36P/Z/v+p888pM69jMMfS8Xd8F6I1kQ/I9HUGg==,
       }
-
-  argon2@0.45.2:
-    resolution:
-      {
-        integrity: sha512-41gOiSQBpQf+7H7HyLZbUqRZxrNk5ps39TsJKILjWuOyAOialUkztuIVL/Y/l+n5iSA2C4/jFg3FUYso/cX7TA==,
-      }
-    engines: { node: ">=16.17.0" }
 
   argparse@2.0.1:
     resolution:
@@ -2681,14 +2771,6 @@ packages:
       }
     engines: { node: ">= 10" }
 
-  cross-env@10.1.0:
-    resolution:
-      {
-        integrity: sha512-GsYosgnACZTADcmEyJctkJIoqAhHjttw7RsFrVoJNXbsWWqaq6Ym+7kZjq6mS45O0jij6vtiReppKQEtqWy6Dw==,
-      }
-    engines: { node: ">=20" }
-    hasBin: true
-
   cross-spawn@7.1.2:
     resolution:
       {
@@ -2818,6 +2900,13 @@ packages:
         integrity: sha512-g7nH6P6dyDioJogAAGprGpCtVImJhpPk/roCzdb3fIh61/s/nPsfR6onyMwkCAR/OlC3yBC0lESvUoQEAssIrw==,
       }
     engines: { node: ">= 0.8" }
+
+  dequal@2.0.3:
+    resolution:
+      {
+        integrity: sha512-0je+qPKHEMohvfRTCEo3CrPG6cAzAYgmzKyxRiYSSDkS6eGJdyVJm7WaYA5ECaAD9wLB2T4EEeymA5aFVcYXCA==,
+      }
+    engines: { node: ">=6" }
 
   destroy@1.2.0:
     resolution:
@@ -3426,6 +3515,12 @@ packages:
       }
     engines: { node: ">=10.13.0" }
 
+  glob-to-regexp@0.4.1:
+    resolution:
+      {
+        integrity: sha512-lkX1HJXwyMcprw/5YUZc2s7DrpAiHB21/V+E1rHUrVNokkvB6bqMzT0VfV6/86ZNabt1k14YOIaT7nDvOX3Iiw==,
+      }
+
   glob@7.2.3:
     resolution:
       {
@@ -3869,6 +3964,12 @@ packages:
       }
     hasBin: true
 
+  js-cookie@3.0.8:
+    resolution:
+      {
+        integrity: sha512-yeJd4aNAdYZQjaon2bpD/Gb0B/omw7HQOsynXXcOiWVCacbBcPlgn8S/d1X6blFSaHao7ozqtW7NZW19xpCtIw==,
+      }
+
   js-tokens@9.0.1:
     resolution:
       {
@@ -4277,13 +4378,6 @@ packages:
       sass:
         optional: true
 
-  node-addon-api@8.9.2:
-    resolution:
-      {
-        integrity: sha512-VijLXbi3UACN69I0JVXJsX4tjACjNoQDgv2gTF6sx2wWEi8tkSg2eX8p5gSIFi8z2+DL3oHmY6OyKce38SDolg==,
-      }
-    engines: { node: ^18 || ^20 || >= 21 }
-
   node-fetch@2.7.0:
     resolution:
       {
@@ -4295,13 +4389,6 @@ packages:
     peerDependenciesMeta:
       encoding:
         optional: true
-
-  node-gyp-build@4.8.4:
-    resolution:
-      {
-        integrity: sha512-LA4ZjwlnUblHVgq0oBF3Jl/6h/Nvs5fzBLwdEF4nuxnFdsfajde4WfxtJr3CaiH+F6ewcIB/q4jQ4UzPyid+CQ==,
-      }
-    hasBin: true
 
   node-releases@2.0.67:
     resolution:
@@ -5078,6 +5165,12 @@ packages:
       }
     engines: { node: ">= 0.8.0" }
 
+  server-only@0.0.1:
+    resolution:
+      {
+        integrity: sha512-qepMx2JxAa5jjfzxG79yPPq+8BuFToHd1hm7kI+Z4zAq1ftQiP7HcxMhDDItrbtwVeLg/cY2JnKnrcFkmiswNA==,
+      }
+
   set-function-length@1.2.2:
     resolution:
       {
@@ -5202,6 +5295,12 @@ packages:
     resolution:
       {
         integrity: sha512-1XMJE5fQo1jGH6Y/7ebnwPOBEkIEnT4QF32d5R1+VXdXveM0IBMJt8zfaxX1P3QhVwrYe+576+jkANtSS2mBbw==,
+      }
+
+  standardwebhooks@1.4.2:
+    resolution:
+      {
+        integrity: sha512-o+vfJtMhDfyEYh9d8qdPcr4OWN7uhru7CARM+sGaGtvc4c8+Sc/tCCFIsixuZK+lGFexM1TRXY4rAKUe7QUHbA==,
       }
 
   statuses@2.0.2:
@@ -5349,6 +5448,19 @@ packages:
         integrity: sha512-ot0WnXS9fgdkgIcePe6RHNk1WA8+muPa6cSjeR3V8K27q9BB1rTE3R1p7Hv0z1ZyAc8s6Vvv8DIyWf681MAt0w==,
       }
     engines: { node: ">= 0.4" }
+
+  svix@2.11.2:
+    resolution:
+      {
+        integrity: sha512-03yLoKb/nD111sw9nNhREAbdJ3HR/Pt9SmI9YUmCsL8AzUUXLwY4P2eTbxIVldDcjmNQt73p6SzRgW/wPZNH4w==,
+      }
+    engines: { node: ">=22" }
+
+  tabbable@6.5.3:
+    resolution:
+      {
+        integrity: sha512-j4SIctxVKG30ZFqT+NETm1f6NS5fiE6WGCXvwvwnUTKB1GptoRzY1oHbBroG2B7aAalbCOVwXZouUXqgbwnEAQ==,
+      }
 
   tailwindcss@3.4.19:
     resolution:
@@ -6104,12 +6216,61 @@ snapshots:
 
   "@aws/lambda-invoke-store@0.3.0": {}
 
+  "@clerk/backend@3.37.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)":
+    dependencies:
+      "@clerk/shared": 4.53.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      standardwebhooks: 1.4.2
+    transitivePeerDependencies:
+      - react
+      - react-dom
+
+  "@clerk/express@2.1.106(express@4.22.3(supports-color@8.1.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)":
+    dependencies:
+      "@clerk/backend": 3.37.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      "@clerk/shared": 4.53.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      express: 4.22.3(supports-color@8.1.1)
+    transitivePeerDependencies:
+      - react
+      - react-dom
+
+  "@clerk/mosaic@0.18.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)":
+    dependencies:
+      "@clerk/shared": 4.53.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      "@floating-ui/react": 0.27.20(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+
+  "@clerk/nextjs@7.12.4(next@15.5.29(@types/node@22.20.7)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)":
+    dependencies:
+      "@clerk/backend": 3.37.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      "@clerk/mosaic": 0.18.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      "@clerk/react": 6.20.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      "@clerk/shared": 4.53.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      next: 15.5.29(@types/node@22.20.7)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+      server-only: 0.0.1
+
+  "@clerk/react@6.20.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)":
+    dependencies:
+      "@clerk/shared": 4.53.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+
+  "@clerk/shared@4.53.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)":
+    dependencies:
+      "@tanstack/query-core": 5.108.7
+      dequal: 2.0.3
+      glob-to-regexp: 0.4.1
+      js-cookie: 3.0.8
+    optionalDependencies:
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+
   "@emnapi/runtime@1.11.3":
     dependencies:
       tslib: 2.9.1
     optional: true
-
-  "@epic-web/invariant@1.0.0": {}
 
   "@esbuild/aix-ppc64@0.28.2":
     optional: true
@@ -6253,6 +6414,31 @@ snapshots:
       lodash.isnil: 4.0.0
       lodash.isundefined: 3.0.1
       lodash.uniq: 4.5.0
+
+  "@floating-ui/core@1.8.0":
+    dependencies:
+      "@floating-ui/utils": 0.2.12
+
+  "@floating-ui/dom@1.8.0":
+    dependencies:
+      "@floating-ui/core": 1.8.0
+      "@floating-ui/utils": 0.2.12
+
+  "@floating-ui/react-dom@2.1.9(react-dom@19.3.1(react@19.3.1))(react@19.3.1)":
+    dependencies:
+      "@floating-ui/dom": 1.8.0
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+
+  "@floating-ui/react@0.27.20(react-dom@19.3.1(react@19.3.1))(react@19.3.1)":
+    dependencies:
+      "@floating-ui/react-dom": 2.1.9(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      "@floating-ui/utils": 0.2.12
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+      tabbable: 6.5.3
+
+  "@floating-ui/utils@0.2.12": {}
 
   "@fontsource-variable/inter@5.3.1": {}
 
@@ -6495,8 +6681,6 @@ snapshots:
     dependencies:
       "@noble/hashes": 1.8.2
 
-  "@phc/format@1.0.0": {}
-
   "@pinojs/redact@0.4.0": {}
 
   "@rollup/rollup-android-arm-eabi@4.70.1":
@@ -6619,6 +6803,8 @@ snapshots:
   "@swc/helpers@0.5.15":
     dependencies:
       tslib: 2.9.1
+
+  "@tanstack/query-core@5.108.7": {}
 
   "@tesseract.js-data/eng@1.0.0": {}
 
@@ -6955,13 +7141,6 @@ snapshots:
 
   arg@5.0.2: {}
 
-  argon2@0.45.2:
-    dependencies:
-      "@phc/format": 1.0.0
-      cross-env: 10.1.0
-      node-addon-api: 8.9.2
-      node-gyp-build: 4.8.4
-
   argparse@2.0.1: {}
 
   array-buffer-byte-length@1.0.2:
@@ -7250,11 +7429,6 @@ snapshots:
       crc-32: 1.2.2
       readable-stream: 3.6.2
 
-  cross-env@10.1.0:
-    dependencies:
-      "@epic-web/invariant": 1.0.0
-      cross-spawn: 7.1.2
-
   cross-spawn@7.1.2:
     dependencies:
       path-key: 3.1.1
@@ -7328,6 +7502,8 @@ snapshots:
   delayed-stream@1.0.0: {}
 
   depd@2.0.0: {}
+
+  dequal@2.0.3: {}
 
   destroy@1.2.0: {}
 
@@ -7826,6 +8002,8 @@ snapshots:
     dependencies:
       is-glob: 4.0.3
 
+  glob-to-regexp@0.4.1: {}
+
   glob@7.2.3:
     dependencies:
       fs.realpath: 1.0.0
@@ -8069,6 +8247,8 @@ snapshots:
 
   jiti@1.21.7: {}
 
+  js-cookie@3.0.8: {}
+
   js-tokens@9.0.1: {}
 
   js-yaml@4.3.3:
@@ -8272,13 +8452,9 @@ snapshots:
       - "@types/node"
       - babel-plugin-macros
 
-  node-addon-api@8.9.2: {}
-
   node-fetch@2.7.0:
     dependencies:
       whatwg-url: 5.0.0
-
-  node-gyp-build@4.8.4: {}
 
   node-releases@2.0.67: {}
 
@@ -8744,6 +8920,8 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
+  server-only@0.0.1: {}
+
   set-function-length@1.2.2:
     dependencies:
       define-data-property: 1.1.4
@@ -8852,6 +9030,8 @@ snapshots:
 
   stackback@0.0.2: {}
 
+  standardwebhooks@1.4.2: {}
+
   statuses@2.0.2: {}
 
   std-env@3.10.0: {}
@@ -8957,6 +9137,12 @@ snapshots:
       has-flag: 4.0.0
 
   supports-preserve-symlinks-flag@1.0.0: {}
+
+  svix@2.11.2:
+    dependencies:
+      standardwebhooks: 1.4.2
+
+  tabbable@6.5.3: {}
 
   tailwindcss@3.4.19(tsx@4.23.15):
     dependencies:

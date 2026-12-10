@@ -157,7 +157,8 @@ describe("Hosted LLM providers & prompt-injection defense (Stage 8)", () => {
 
     const unconfiguredEnv = parseEnv({
       DATABASE_URL: "postgresql://virallens:virallens_dev_password@localhost:5433/virallens",
-      SESSION_SECRET: "dev-session-secret-minimum-32-chars",
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_Y2xlcmsuZXhhbXBsZS5jb20k",
+      CLERK_SECRET_KEY: "sk_test_example_secret_key",
       AI_PROVIDER: "openai",
       OPENAI_API_KEY: "",
     });

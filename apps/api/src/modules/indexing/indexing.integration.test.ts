@@ -14,6 +14,11 @@ import { runMigrations } from "../../db/migrator.js";
 import type { EmbeddingProvider } from "../../lib/ai/types.js";
 import { checkDatabaseHealth, createDatabasePool } from "../../lib/db.js";
 import { createLogger } from "../../lib/logger.js";
+import {
+  createClerkTestKeyPair,
+  createStaticProfileResolver,
+  signClerkTestJwt,
+} from "../../test/clerk-test-helpers.js";
 import { DocumentChunkerService } from "../chunking/chunker.service.js";
 import { EmbeddingProviderError, formatVectorForPg } from "../embeddings/embedding-utils.js";
 import { DocumentIndexingService } from "./indexing.service.js";
@@ -34,24 +39,13 @@ const STORAGE_SECRET_KEY = process.env.STORAGE_SECRET_ACCESS_KEY ?? "minioadmin_
 
 const RUN_DB_TESTS = process.env.RUN_DB_TESTS === "1";
 const ALLOWED_ORIGIN = "http://localhost:3000";
-const COOKIE_NAME = "virallens_session";
-const SESSION_SECRET = "test-session-secret-minimum-32-characters-long";
+const TEST_PK = "pk_test_Y2xlcmsuZXhhbXBsZS5jb20k";
+const TEST_SK = "sk_test_example_secret_key";
 
 function buildDbUrl(baseUrl: string, databaseName: string): string {
   const parsed = new URL(baseUrl);
   parsed.pathname = `/${databaseName}`;
   return parsed.toString();
-}
-
-function extractSessionCookie(setCookieHeader: string[] | string | undefined): string {
-  const cookies = Array.isArray(setCookieHeader)
-    ? setCookieHeader
-    : setCookieHeader
-      ? [setCookieHeader]
-      : [];
-  const match = cookies.find((c) => c.startsWith(`${COOKIE_NAME}=`));
-  if (!match) throw new Error(`Missing ${COOKIE_NAME} cookie`);
-  return match.split(";")[0]!;
 }
 
 function buildDeterministicVector(text: string, dimensions = 1536): number[] {
@@ -117,18 +111,33 @@ describe.skipIf(!RUN_DB_TESTS)(
       ingestionRepo = new IngestionRepository(testPool);
       indexingRepo = new IndexingRepository(testPool);
 
+      const keyPair = createClerkTestKeyPair();
+      userAId = "user_2indexAlice01";
+      userBId = "user_2indexBob01";
+
       app = createApp({
         corsOrigin: ALLOWED_ORIGIN,
         logger,
         checkReadiness: () => checkDatabaseHealth(testPool),
         pool: testPool,
         auth: {
-          sessionSecret: SESSION_SECRET,
-          cookieName: COOKIE_NAME,
-          sessionTtlHours: 24,
-          isProduction: false,
-          rateLimitWindowMs: 60_000,
-          rateLimitMax: 50,
+          clerkPublishableKey: TEST_PK,
+          clerkSecretKey: TEST_SK,
+          clerkJwtKey: keyPair.publicKeyPem,
+          resolveClerkProfile: createStaticProfileResolver({
+            [userAId]: {
+              id: userAId,
+              email: "alice-index@example.com",
+              emailVerified: true,
+              name: "Index Alice",
+            },
+            [userBId]: {
+              id: userBId,
+              email: "bob-index@example.com",
+              emailVerified: true,
+              name: "Index Bob",
+            },
+          }),
         },
         documents: {
           storage,
@@ -143,19 +152,10 @@ describe.skipIf(!RUN_DB_TESTS)(
         },
       });
 
-      const regA = await request(app)
-        .post("/auth/register")
-        .set("Origin", ALLOWED_ORIGIN)
-        .send({ name: "Index Alice", email: "alice-index@example.com", password: "Password123" });
-      userACookie = extractSessionCookie(regA.headers["set-cookie"]);
-      userAId = (regA.body as { user: { id: string } }).user.id;
-
-      const regB = await request(app)
-        .post("/auth/register")
-        .set("Origin", ALLOWED_ORIGIN)
-        .send({ name: "Index Bob", email: "bob-index@example.com", password: "Password123" });
-      userBCookie = extractSessionCookie(regB.headers["set-cookie"]);
-      userBId = (regB.body as { user: { id: string } }).user.id;
+      userACookie = `__session=${signClerkTestJwt(keyPair, { userId: userAId })}`;
+      userBCookie = `__session=${signClerkTestJwt(keyPair, { userId: userBId })}`;
+      await request(app).get("/api/auth/me").set("Cookie", userACookie).expect(200);
+      await request(app).get("/api/auth/me").set("Cookie", userBCookie).expect(200);
     });
 
     afterAll(async () => {

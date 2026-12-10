@@ -4,6 +4,16 @@ import os from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
+import {
+  E2E_CLERK_PUBLISHABLE_KEY,
+  E2E_CLERK_SECRET_KEY,
+  attachClerkOfflineBrowserSession,
+  createClerkE2eKeyPair,
+  createClerkE2eMockClient,
+  createClerkE2eProfileResolver,
+  prepareOfflineClerkSignedOutContext,
+  signClerkE2eJwt,
+} from "./clerk-e2e-helpers.mjs";
 
 async function waitForHttpReady(url, timeoutMs = 20_000) {
   const start = Date.now();
@@ -188,18 +198,27 @@ async function main() {
       maxCompressionRatio: 100,
     };
 
+    const keyPair = createClerkE2eKeyPair();
+    const userId = "user_2e2eStage11User01";
+    const email = "stage11-user@example.com";
     const app = createApp({
       corsOrigin: webOrigin,
       logger,
       checkReadiness: () => checkDatabaseHealth(testPool),
       pool: testPool,
       auth: {
-        sessionSecret: "stage11-e2e-session-secret-minimum-32-chars",
-        cookieName: "virallens_session",
-        sessionTtlHours: 24,
-        isProduction: false,
-        rateLimitWindowMs: 60_000,
-        rateLimitMax: 200,
+        clerkPublishableKey: E2E_CLERK_PUBLISHABLE_KEY,
+        clerkSecretKey: E2E_CLERK_SECRET_KEY,
+        clerkJwtKey: keyPair.publicKeyPem,
+        clerkClient: createClerkE2eMockClient(),
+        resolveClerkProfile: createClerkE2eProfileResolver({
+          [userId]: {
+            id: userId,
+            email,
+            emailVerified: true,
+            name: "Stage Eleven Reviewer",
+          },
+        }),
       },
       documents: {
         storage,
@@ -277,12 +296,16 @@ async function main() {
         PORT: String(webPort),
         API_INTERNAL_URL: `http://localhost:${apiPort}`,
         NEXT_PUBLIC_API_URL: `http://localhost:${apiPort}`,
-        SESSION_COOKIE_NAME: "virallens_session",
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: E2E_CLERK_PUBLISHABLE_KEY,
+        CLERK_SECRET_KEY: E2E_CLERK_SECRET_KEY,
+        CLERK_JWT_KEY: keyPair.publicKeyPem,
+        NEXT_PUBLIC_CLERK_SIGN_IN_URL: "/sign-in",
+        NEXT_PUBLIC_CLERK_SIGN_UP_URL: "/sign-up",
       },
       stdio: "pipe",
     });
 
-    await waitForHttpReady(`${webOrigin}/login`, 25_000);
+    await waitForHttpReady(`${webOrigin}/`, 25_000);
 
     const chromePath = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
     browser = await chromium.launch({
@@ -306,26 +329,22 @@ async function main() {
       pageErrors.push(err.message);
     });
 
-    const email = "stage11-user@example.com";
-    const password = "Stage11UserPass!123";
+    // 1. Unauthenticated protected route redirect check (/documents -> /sign-in)
+    await prepareOfflineClerkSignedOutContext(context, page);
+    await page.goto(`${webOrigin}/documents`, { waitUntil: "domcontentloaded" });
+    assert.ok(page.url().includes("/sign-in"), `Expected /sign-in redirect, got ${page.url()}`);
 
-    // 1. Unauthenticated protected route redirect check
-    await page.goto(`${webOrigin}/documents`, { waitUntil: "networkidle" });
-    assert.ok(page.url().includes("/login"), `Expected /login redirect, got ${page.url()}`);
+    // 2. Provision Clerk user via /api/auth/me -> attach Clerk __session cookie -> Dashboard
+    const clerkToken = signClerkE2eJwt(keyPair, { userId, authorizedParty: webOrigin });
+    const meRes = await fetch(`http://localhost:${apiPort}/api/auth/me`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${clerkToken}` },
+    });
+    assert.equal(meRes.status, 200);
 
-    // 2. Register -> Dashboard -> Sign out -> Sign in
-    await page.goto(`${webOrigin}/register`, { waitUntil: "networkidle" });
-    await page.fill("#auth-name", "Stage Eleven Reviewer");
-    await page.fill("#auth-email", email);
-    await page.fill("#auth-password", password);
-    await Promise.all([page.waitForURL("**/dashboard"), page.click('button[type="submit"]')]);
-
+    await attachClerkOfflineBrowserSession(context, page, clerkToken);
+    await page.goto(`${webOrigin}/dashboard`, { waitUntil: "networkidle" });
     assert.equal(await page.textContent('[data-testid="stat-total-documents"]'), "0");
-    await Promise.all([page.waitForURL("**/login"), page.click('button:has-text("Sign out")')]);
-
-    await page.fill("#auth-email", email);
-    await page.fill("#auth-password", password);
-    await Promise.all([page.waitForURL("**/dashboard"), page.click('button[type="submit"]')]);
 
     // 3. Navigate to Documents -> Multi-file upload -> wait for Active v1 on both
     await Promise.all([
@@ -510,18 +529,28 @@ async function main() {
     );
     assert.equal(mobileOverflow, false, "Mobile viewport must not overflow horizontally");
 
-    // 10. Settings page -> verify real user profile + Sign out all devices revokes sessions cleanly
+    // 10. Settings page -> verify real user profile + Delete Account flow removes DB user & clears access
     await page.setViewportSize({ width: 1280, height: 820 });
     await Promise.all([
       page.waitForURL("**/settings"),
       page.click('[data-testid="desktop-nav-settings"]'),
     ]);
     assert.equal((await page.textContent('[data-testid="settings-user-email"]'))?.trim(), email);
-    await Promise.all([page.waitForURL("**/login"), page.click('[data-testid="logout-all-btn"]')]);
 
-    // Confirm protected route rejects after logout-all
-    await page.goto(`${webOrigin}/settings`, { waitUntil: "networkidle" });
-    assert.ok(page.url().includes("/login"));
+    await page.click('[data-testid="delete-account-open-btn"]');
+    await page.waitForSelector('[data-testid="confirm-delete-account-btn"]');
+    await Promise.all([
+      page.waitForResponse(
+        (res) => res.url().includes("/api/auth/account") && res.status() === 200
+      ),
+      page.click('[data-testid="confirm-delete-account-btn"]'),
+    ]);
+    await prepareOfflineClerkSignedOutContext(context, page);
+    await page.goto(`${webOrigin}/settings`, { waitUntil: "domcontentloaded" });
+    assert.ok(page.url().includes("/sign-in"));
+
+    const userRowCheck = await testPool.query(`SELECT id FROM users WHERE id = $1`, [userId]);
+    assert.equal(userRowCheck.rows.length, 0);
 
     assert.deepEqual(consoleErrors, [], `Unexpected console errors: ${consoleErrors.join("; ")}`);
     assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
@@ -530,14 +559,14 @@ async function main() {
       JSON.stringify({
         e2eStatus: "PASSED",
         verifiedJourneys: [
-          "protected route redirect -> register -> dashboard -> sign out -> sign in",
+          "protected route redirect -> Clerk verified session -> dashboard",
           "Documents page multi-file upload queue -> processing status polling -> search filter",
           "Dashboard real stats strip -> Open in Viewer deep link",
           "Chat Workspace 3-panel UI -> Enter submit -> inline citation + DB-verified Evidence panel + PDF Page 2 highlight",
           "Insufficient-evidence honest gate in Chat Workspace",
           "Conversation persistence reload from Dashboard Recent Conversations",
           "Document replacement (v1 -> v2) and permanent deletion verified in PostgreSQL + RustFS S3",
-          "Settings profile & Sign out all devices session revocation",
+          "Settings Clerk profile & self-service Account Deletion + post-delete redirect",
           "Mobile 375x812 slide-over navigation drawer & panel tabs with zero horizontal overflow & zero console errors",
         ],
       })

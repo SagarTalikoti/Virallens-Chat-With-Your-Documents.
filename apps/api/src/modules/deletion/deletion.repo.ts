@@ -375,6 +375,78 @@ export class DeletionRepository {
     });
   }
 
+  async initiateAccountDeletionAndPurgeUser(userId: string): Promise<{
+    deletedDocumentCount: number;
+    deletionJobId: string | null;
+    storageKeysCount: number;
+  }> {
+    return withTransaction(this.pool, async (client) => {
+      const docCountRes = await client.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt FROM documents WHERE user_id = $1`,
+        [userId]
+      );
+      const deletedDocumentCount = docCountRes.rows[0]?.cnt ?? 0;
+
+      const versionKeysRes = await client.query<{ storage_key: string }>(
+        `SELECT storage_key
+         FROM document_versions
+         WHERE user_id = $1`,
+        [userId]
+      );
+      const pendingJobKeysRes = await client.query<{ storage_keys: string[] }>(
+        `SELECT storage_keys
+         FROM deletion_jobs
+         WHERE user_id = $1 AND status <> 'completed'`,
+        [userId]
+      );
+
+      const allKeys = new Set<string>();
+      for (const row of versionKeysRes.rows) {
+        if (row.storage_key) allKeys.add(row.storage_key);
+      }
+      for (const row of pendingJobKeysRes.rows) {
+        if (Array.isArray(row.storage_keys)) {
+          for (const key of row.storage_keys) {
+            if (typeof key === "string" && key.length > 0) allKeys.add(key);
+          }
+        }
+      }
+      const storageKeys = [...allKeys];
+
+      let deletionJobId: string | null = null;
+      if (storageKeys.length > 0) {
+        await client.query(
+          `UPDATE deletion_jobs
+           SET status = 'completed',
+               storage_keys = '[]'::jsonb,
+               locked_at = NULL,
+               locked_by = NULL,
+               completed_at = COALESCE(completed_at, NOW()),
+               error_message = 'Superseded by account deletion job.'
+           WHERE user_id = $1 AND status IN ('pending', 'processing', 'failed')`,
+          [userId]
+        );
+
+        const jobRes = await client.query<{ id: string }>(
+          `INSERT INTO deletion_jobs (user_id, document_id, document_title, scope, storage_keys, status)
+           VALUES ($1, NULL, 'Account Deletion Cleanup', 'account', $2::jsonb, 'pending')
+           RETURNING id`,
+          [userId, JSON.stringify(storageKeys)]
+        );
+        deletionJobId = jobRes.rows[0]?.id ?? null;
+      }
+
+      // Immediately purge user row (cascades documents, versions, chunks, units, jobs, conversations, messages, citations)
+      await client.query(`DELETE FROM users WHERE id = $1`, [userId]);
+
+      return {
+        deletedDocumentCount,
+        deletionJobId,
+        storageKeysCount: storageKeys.length,
+      };
+    });
+  }
+
   async markDeletionFailure(input: {
     jobId: string;
     userId: string;

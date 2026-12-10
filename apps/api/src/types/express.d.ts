@@ -6,7 +6,7 @@ declare global {
     interface Request {
       requestId: string;
       user?: AuthUser;
-      sessionId?: string;
+      clerkUserId?: string;
     }
   }
 }

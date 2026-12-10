@@ -3,6 +3,20 @@ import crypto from "node:crypto";
 import path from "node:path";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
+import { S3StorageProvider } from "../apps/api/dist/modules/storage/s3-storage.service.js";
+import { createApp } from "../apps/api/dist/app.js";
+import { runMigrations } from "../apps/api/dist/db/migrator.js";
+import { checkDatabaseHealth, createDatabasePool } from "../apps/api/dist/lib/db.js";
+import { createLogger } from "../apps/api/dist/lib/logger.js";
+import { formatVectorForPg } from "../apps/api/dist/modules/embeddings/embedding-utils.js";
+import {
+  E2E_CLERK_PUBLISHABLE_KEY,
+  E2E_CLERK_SECRET_KEY,
+  attachClerkOfflineBrowserSession,
+  createClerkE2eKeyPair,
+  createClerkE2eProfileResolver,
+  signClerkE2eJwt,
+} from "./clerk-e2e-helpers.mjs";
 
 async function waitForHttpReady(url, timeoutMs = 20_000) {
   const start = Date.now();
@@ -119,18 +133,25 @@ async function main() {
     await storage.ensureBucketExists();
 
     const logger = createLogger("silent");
+    const keyPair = createClerkE2eKeyPair();
+    const userId = "user_2e2eStage9User01";
     const app = createApp({
       corsOrigin: webOrigin,
       logger,
       checkReadiness: () => checkDatabaseHealth(testPool),
       pool: testPool,
       auth: {
-        sessionSecret: "e2e-test-session-secret-minimum-32-chars",
-        cookieName: "virallens_session",
-        sessionTtlHours: 24,
-        isProduction: false,
-        rateLimitWindowMs: 60_000,
-        rateLimitMax: 200,
+        clerkPublishableKey: E2E_CLERK_PUBLISHABLE_KEY,
+        clerkSecretKey: E2E_CLERK_SECRET_KEY,
+        clerkJwtKey: keyPair.publicKeyPem,
+        resolveClerkProfile: createClerkE2eProfileResolver({
+          [userId]: {
+            id: userId,
+            email: "pw-tester@example.com",
+            emailVerified: true,
+            name: "Playwright Tester",
+          },
+        }),
       },
       documents: {
         storage,
@@ -199,23 +220,15 @@ async function main() {
       apiServer.on("error", reject);
     });
 
-    // Register user via API
-    const regRes = await fetch(`http://localhost:${apiPort}/auth/register`, {
-      method: "POST",
+    // Provision Clerk user row via verified JWT against /api/auth/me
+    const clerkToken = signClerkE2eJwt(keyPair, { userId, authorizedParty: webOrigin });
+    const meRes = await fetch(`http://localhost:${apiPort}/api/auth/me`, {
+      method: "GET",
       headers: {
-        "Content-Type": "application/json",
-        Origin: webOrigin,
-        "X-Requested-With": "ViralLens",
+        Authorization: `Bearer ${clerkToken}`,
       },
-      body: JSON.stringify({
-        name: "Playwright Tester",
-        email: "pw-tester@example.com",
-        password: "Password123",
-      }),
     });
-    assert.equal(regRes.status, 201);
-    const regJson = await regRes.json();
-    const userId = regJson.user.id;
+    assert.equal(meRes.status, 200);
     const sha = crypto.createHash("sha256").update("e2e").digest("hex");
 
     // 1. Two-page PDF in S3 + DB
@@ -363,12 +376,16 @@ async function main() {
         PORT: String(webPort),
         API_INTERNAL_URL: `http://localhost:${apiPort}`,
         NEXT_PUBLIC_API_URL: `http://localhost:${apiPort}`,
-        SESSION_COOKIE_NAME: "virallens_session",
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: E2E_CLERK_PUBLISHABLE_KEY,
+        CLERK_SECRET_KEY: E2E_CLERK_SECRET_KEY,
+        CLERK_JWT_KEY: keyPair.publicKeyPem,
+        NEXT_PUBLIC_CLERK_SIGN_IN_URL: "/sign-in",
+        NEXT_PUBLIC_CLERK_SIGN_UP_URL: "/sign-up",
       },
       stdio: "pipe",
     });
 
-    await waitForHttpReady(`${webOrigin}/login`, 25_000);
+    await waitForHttpReady(`${webOrigin}/`, 25_000);
 
     // Launch real headless Chromium via Playwright
     const chromePath = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
@@ -397,11 +414,9 @@ async function main() {
       pageErrors.push(err.message);
     });
 
-    // 1. Sign in via /login
-    await page.goto(`${webOrigin}/login`, { waitUntil: "networkidle" });
-    await page.fill('input[type="email"]', "pw-tester@example.com");
-    await page.fill('input[type="password"]', "Password123");
-    await Promise.all([page.waitForURL("**/dashboard"), page.click('button[type="submit"]')]);
+    // 1. Authenticate via verified Clerk session cookie and open /dashboard
+    await attachClerkOfflineBrowserSession(context, page, clerkToken);
+    await page.goto(`${webOrigin}/dashboard`, { waitUntil: "networkidle" });
 
     // Navigate from /dashboard -> /workspace via "Open in Viewer"
     await page.click(`a[href="/workspace?documentId=${pdfDocId}"]`);

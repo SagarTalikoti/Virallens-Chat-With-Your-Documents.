@@ -14,6 +14,11 @@ import { createApp } from "../../app.js";
 import { runMigrations } from "../../db/migrator.js";
 import { checkDatabaseHealth, createDatabasePool } from "../../lib/db.js";
 import { createLogger } from "../../lib/logger.js";
+import {
+  createClerkTestKeyPair,
+  createStaticProfileResolver,
+  signClerkTestJwt,
+} from "../../test/clerk-test-helpers.js";
 import { formatVectorForPg } from "../embeddings/embedding-utils.js";
 import { S3StorageProvider } from "../storage/s3-storage.service.js";
 
@@ -27,24 +32,13 @@ const STORAGE_SECRET_KEY = process.env.STORAGE_SECRET_ACCESS_KEY ?? "minioadmin_
 
 const RUN_DB_TESTS = process.env.RUN_DB_TESTS === "1";
 const ALLOWED_ORIGIN = "http://localhost:3000";
-const COOKIE_NAME = "virallens_session";
-const SESSION_SECRET = "test-session-secret-minimum-32-characters-long";
+const TEST_PK = "pk_test_Y2xlcmsuZXhhbXBsZS5jb20k";
+const TEST_SK = "sk_test_example_secret_key";
 
 function buildDbUrl(baseUrl: string, databaseName: string): string {
   const parsed = new URL(baseUrl);
   parsed.pathname = `/${databaseName}`;
   return parsed.toString();
-}
-
-function extractSessionCookie(setCookieHeader: string[] | string | undefined): string {
-  const cookies = Array.isArray(setCookieHeader)
-    ? setCookieHeader
-    : setCookieHeader
-      ? [setCookieHeader]
-      : [];
-  const match = cookies.find((c) => c.startsWith(`${COOKIE_NAME}=`));
-  if (!match) throw new Error(`Missing ${COOKIE_NAME} cookie`);
-  return match.split(";")[0]!;
 }
 
 function makeUnitVec(): string {
@@ -97,18 +91,33 @@ describe.skipIf(!RUN_DB_TESTS)(
       });
       await storage.ensureBucketExists();
 
+      const keyPair = createClerkTestKeyPair();
+      aliceId = "user_2citeAlice01";
+      const bobId = "user_2citeBob01";
+
       app = createApp({
         corsOrigin: ALLOWED_ORIGIN,
         logger,
         checkReadiness: () => checkDatabaseHealth(testPool),
         pool: testPool,
         auth: {
-          sessionSecret: SESSION_SECRET,
-          cookieName: COOKIE_NAME,
-          sessionTtlHours: 24,
-          isProduction: false,
-          rateLimitWindowMs: 60_000,
-          rateLimitMax: 50,
+          clerkPublishableKey: TEST_PK,
+          clerkSecretKey: TEST_SK,
+          clerkJwtKey: keyPair.publicKeyPem,
+          resolveClerkProfile: createStaticProfileResolver({
+            [aliceId]: {
+              id: aliceId,
+              email: "alice-cite@example.com",
+              emailVerified: true,
+              name: "Cite Alice",
+            },
+            [bobId]: {
+              id: bobId,
+              email: "bob-cite@example.com",
+              emailVerified: true,
+              name: "Cite Bob",
+            },
+          }),
         },
         documents: {
           storage,
@@ -123,18 +132,10 @@ describe.skipIf(!RUN_DB_TESTS)(
         },
       });
 
-      const regA = await request(app)
-        .post("/auth/register")
-        .set("Origin", ALLOWED_ORIGIN)
-        .send({ name: "Cite Alice", email: "alice-cite@example.com", password: "Password123" });
-      aliceCookie = extractSessionCookie(regA.headers["set-cookie"]);
-      aliceId = (regA.body as { user: { id: string } }).user.id;
-
-      const regB = await request(app)
-        .post("/auth/register")
-        .set("Origin", ALLOWED_ORIGIN)
-        .send({ name: "Cite Bob", email: "bob-cite@example.com", password: "Password123" });
-      bobCookie = extractSessionCookie(regB.headers["set-cookie"]);
+      aliceCookie = `__session=${signClerkTestJwt(keyPair, { userId: aliceId })}`;
+      bobCookie = `__session=${signClerkTestJwt(keyPair, { userId: bobId })}`;
+      await request(app).get("/api/auth/me").set("Cookie", aliceCookie).expect(200);
+      await request(app).get("/api/auth/me").set("Cookie", bobCookie).expect(200);
 
       // Seed PDF v1 (inactive historical) and v2 (active) in S3 + DB
       docId = crypto.randomUUID();

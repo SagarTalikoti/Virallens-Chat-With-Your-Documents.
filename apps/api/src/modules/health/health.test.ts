@@ -70,11 +70,11 @@ describe("health endpoints & env validation", () => {
     });
   });
 
-  it("fails env validation when DATABASE_URL or SESSION_SECRET is missing", () => {
+  it("fails env validation when DATABASE_URL or Clerk keys are missing", () => {
     expect(() =>
       parseEnv({
         NODE_ENV: "production",
-        SESSION_SECRET: "short",
+        CLERK_SECRET_KEY: "",
       })
     ).toThrow(/Invalid environment configuration/);
   });

@@ -162,42 +162,36 @@ ViralLens validates, inspects, and stores multi-format uploads in private S3-com
 
 ViralLens uses **Clerk** (`@clerk/nextjs` on Next.js App Router and `@clerk/express` on the Express API) for user registration, sign-in, session management, and profile administration:
 
-- **Sign-In & Sign-Up Methods**: Prebuilt `<SignIn />` (`/sign-in`) and `<SignUp />` (`/sign-up`) components supporting **Email/Password**, **Email OTP**, **Google**, and **GitHub** (configured in the Clerk Dashboard; phone/SMS authentication disabled). Legacy `/login` and `/register` routes redirect to `/sign-in` and `/sign-up`.
-- **Frontend Route Protection**: `apps/web/src/middleware.ts` uses `clerkMiddleware()` + `createRouteMatcher` to protect `/dashboard`, `/documents`, `/workspace`, and `/settings`. Server Components verify sessions via `await auth()` and `getServerSessionUser()`.
-- **Backend API Verification**: Express registers `clerkMiddleware()` globally and enforces `createRequireAuthMiddleware` (`getAuth(req)`) on every `/api/*` route. Every incoming request verifies the Clerk session JWT (`Authorization: Bearer <token>`) server-side; `req.user.id` is derived exclusively from the verified Clerk session (`user_...` string ID, never trusted from client body/query/headers).
-- **Non-UUID User IDs & Safe Legacy Migration**: Migration `0011_clerk_authentication.sql` drops the legacy `sessions` table and `password_hash` column, converts `users.id` and all `user_id` ownership columns (`documents`, `document_versions`, `document_extracted_units`, `document_chunks`, `conversations`, `messages`, `citations`, `processing_jobs`, `deletion_jobs`) from `uuid` to `text` while preserving all existing rows, and atomically links legacy accounts when a matching verified email signs in through Clerk.
+- **Sign-In & Sign-Up Methods**: Prebuilt `<SignIn />` (`/sign-in`) and `<SignUp />` (`/sign-up`) components rendered inside `<ClerkProvider>` (providers such as Email/Password, Email OTP, Google, or GitHub are configured in the Clerk Dashboard). Legacy `/login` and `/register` routes redirect to `/sign-in` and `/sign-up`.
+- **Frontend Route Protection**: `apps/web/src/middleware.ts` uses `clerkMiddleware()` + `createRouteMatcher` to protect `/dashboard`, `/documents`, `/workspace`, and `/settings`. Server Components verify sessions via `@clerk/nextjs/server` `auth()` and `getServerSessionUser()`.
+- **Backend API Verification**: Express enforces `createRequireAuthMiddleware` (`@clerk/express` `verifyToken`) on every protected `/api/*` route (`GET /api/auth/me`, `DELETE /api/auth/account`, `/api/documents/*`, `/api/citations/*`, `/api/rag/*`, `/api/conversations/*`). Every incoming request verifies the Clerk session JWT (`Authorization: Bearer <token>` or `__session` cookie, with `authorizedParties` validation and optional `CLERK_JWT_KEY` for offline/air-gapped PEM verification); `req.user.id` is derived exclusively from the verified Clerk session (`user_...` string ID, never trusted from client body/query/headers).
+- **Non-UUID User IDs & Safe Legacy Migration**: Migration `0011_clerk_authentication.sql` drops the legacy `sessions` table, makes `password_hash` nullable, adds `auth_provider` (`clerk` | `legacy`) and `image_url`, converts `users.id` and all `user_id` ownership columns (`documents`, `document_versions`, `document_extracted_units`, `document_chunks`, `conversations`, `messages`, `citations`, `processing_jobs`, `deletion_jobs`) from `uuid` to `text` with `ON UPDATE CASCADE`, and atomically links legacy accounts when a matching **verified** email signs in through Clerk (refusing unverified email linking with `403`).
 - **Profile, Webhooks & Account Deletion**:
-  - `/settings` embeds Clerk's prebuilt `<UserProfile />` alongside ViralLens's account deletion workflow (`DELETE /api/auth/account` / `DELETE /api/account`).
-  - `POST /api/webhooks/clerk` verifies Svix signatures via `verifyWebhook(req, { signingSecret: CLERK_WEBHOOK_SECRET })` for `user.created`, `user.updated`, and `user.deleted`.
-  - Account deletion (from `/settings` or Clerk `user.deleted` webhook) deletes the Clerk user, quarantines all documents, removes all objects from private S3/Backblaze B2 storage, and hard-deletes all database records (`conversations`, `messages`, `citations`, `documents`, `document_versions`, `document_extracted_units`, `document_chunks`, `processing_jobs`, `users`).
+  - `/settings` (`/settings/[[...rest]]`) embeds Clerk's prebuilt `<UserProfile />` alongside ViralLens's self-service account deletion workflow (`DELETE /api/auth/account`).
+  - `POST /api/webhooks/clerk` verifies Svix signatures via `svix` `Webhook.verify` against raw JSON request bytes for `user.created`, `user.updated`, and `user.deleted`.
+  - Account deletion (from `/settings` or Clerk `user.deleted` webhook) deletes the Clerk user (when API-triggered), queues durable private S3/MinIO object cleanup (`deletion_jobs` with `scope = 'account'`), and hard-deletes all database records (`conversations`, `messages`, `citations`, `documents`, `document_versions`, `document_extracted_units`, `document_chunks`, `processing_jobs`, `users`).
 
 ### Authentication Environment Variables
 
-| Variable                                          | Purpose                                                 | Required                |
-| :------------------------------------------------ | :------------------------------------------------------ | :---------------------- |
-| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`               | Clerk publishable key (browser + server)                | Yes                     |
-| `CLERK_SECRET_KEY`                                | Clerk secret key (server-only, never expose to browser) | Yes                     |
-| `CLERK_WEBHOOK_SECRET`                            | Svix signing secret for `POST /api/webhooks/clerk`      | Required for webhooks   |
-| `NEXT_PUBLIC_CLERK_SIGN_IN_URL`                   | Sign-in route (`/sign-in`)                              | Recommended             |
-| `NEXT_PUBLIC_CLERK_SIGN_UP_URL`                   | Sign-up route (`/sign-up`)                              | Recommended             |
-| `NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL` | Post sign-in redirect (`/dashboard`)                    | Recommended             |
-| `NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL` | Post sign-up redirect (`/dashboard`)                    | Recommended             |
-| `AUTH_RATE_LIMIT_WINDOW_MS`                       | Auth API rate-limit window (ms)                         | Default `900000`        |
-| `AUTH_RATE_LIMIT_MAX`                             | Max auth API requests per IP per window                 | Default `30`            |
-| `CORS_ORIGIN`                                     | Allowed frontend origin                                 | `http://localhost:3000` |
-| `NEXT_PUBLIC_API_URL`                             | Browser-accessible API base URL                         | `http://localhost:4000` |
-| `API_INTERNAL_URL`                                | Server-side Next.js -> API base URL                     | `http://localhost:4000` |
+| Variable                                          | Purpose                                                  | Required                |
+| :------------------------------------------------ | :------------------------------------------------------- | :---------------------- |
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`               | Clerk publishable key (browser + server)                 | Yes                     |
+| `CLERK_SECRET_KEY`                                | Clerk secret key (server-only, never expose to browser)  | Yes                     |
+| `CLERK_JWT_KEY`                                   | Optional PEM public key for networkless JWT verification | Optional                |
+| `CLERK_WEBHOOK_SECRET`                            | Svix signing secret for `POST /api/webhooks/clerk`       | Required for webhooks   |
+| `NEXT_PUBLIC_CLERK_SIGN_IN_URL`                   | Sign-in route (`/sign-in`)                               | Recommended             |
+| `NEXT_PUBLIC_CLERK_SIGN_UP_URL`                   | Sign-up route (`/sign-up`)                               | Recommended             |
+| `NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL` | Post sign-in redirect (`/dashboard`)                     | Recommended             |
+| `NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL` | Post sign-up redirect (`/dashboard`)                     | Recommended             |
+| `CORS_ORIGIN`                                     | Allowed frontend origin                                  | `http://localhost:3000` |
+| `NEXT_PUBLIC_API_URL`                             | Browser-accessible API base URL                          | `http://localhost:4000` |
+| `API_INTERNAL_URL`                                | Server-side Next.js -> API base URL                      | `http://localhost:4000` |
 
-### Clerk Setup Steps (Selected App: `app_3NILSIxBcHDYNSUyKnVoj9IVo3n`)
+### Clerk Setup Steps
 
-1. Sign in with the Clerk CLI and link your project to the selected Clerk application:
-   ```bash
-   npx -y clerk@latest auth login
-   npx -y clerk@latest link --app app_3NILSIxBcHDYNSUyKnVoj9IVo3n
-   npx -y clerk@latest env pull
-   ```
-2. Ensure `CLERK_SECRET_KEY`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, and (for webhooks) `CLERK_WEBHOOK_SECRET` are set in `.env` (never commit `.env`).
-3. In the Clerk Dashboard for `app_3NILSIxBcHDYNSUyKnVoj9IVo3n`, enable **Email/Password**, **Email OTP**, **Google**, and **GitHub** (keep Phone/SMS disabled).
+1. Create or open your application in the Clerk Dashboard and copy your **Publishable Key** and **Secret Key**.
+2. Set `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, and (if enabling Clerk webhooks) `CLERK_WEBHOOK_SECRET` in `.env` (never commit `.env`).
+3. Enable your preferred sign-in methods in the Clerk Dashboard (Email/Password, Email OTP, OAuth, etc.), and configure the webhook endpoint `/api/webhooks/clerk` subscribed to `user.created`, `user.updated`, and `user.deleted` if you want background Clerk profile/deletion sync.
 
 ---
 

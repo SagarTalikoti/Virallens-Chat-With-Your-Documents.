@@ -69,13 +69,13 @@ export default async function HomePage() {
             ) : (
               <>
                 <Link
-                  href="/login"
+                  href="/sign-in"
                   className="rounded-md border border-line-subtle bg-surface-page px-3.5 py-2 text-sm font-medium text-ink-primary transition-colors hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
                 >
                   Sign in
                 </Link>
                 <Link
-                  href="/register"
+                  href="/sign-up"
                   className="rounded-md bg-brand-primary px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
                 >
                   Create account
@@ -114,14 +114,14 @@ export default async function HomePage() {
             ) : (
               <>
                 <Link
-                  href="/register"
+                  href="/sign-up"
                   className="inline-flex items-center gap-2 rounded-md bg-brand-primary px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
                 >
                   <span>Get started</span>
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </Link>
                 <Link
-                  href="/login"
+                  href="/sign-in"
                   className="inline-flex items-center rounded-md border border-line-subtle bg-surface-page px-4 py-2.5 text-sm font-medium text-ink-primary transition-colors hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
                 >
                   <span>Sign in</span>

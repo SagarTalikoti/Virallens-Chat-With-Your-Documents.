@@ -168,7 +168,8 @@ describe("Hosted embedding providers & validation (Stage 7)", () => {
   it("fails explicitly without fabricating vectors when hosted API key is missing", async () => {
     const env = parseEnv({
       DATABASE_URL: "postgresql://virallens:virallens_dev_password@localhost:5433/virallens",
-      SESSION_SECRET: "dev-session-secret-minimum-32-chars",
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_Y2xlcmsuZXhhbXBsZS5jb20k",
+      CLERK_SECRET_KEY: "sk_test_example_secret_key",
       EMBEDDING_PROVIDER: "openai",
       OPENAI_API_KEY: "",
     });

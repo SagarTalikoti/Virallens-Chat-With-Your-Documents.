@@ -60,4 +60,12 @@ export class DeletionService {
   async retryDeletionJob(userId: string, jobId: string): Promise<DeletionJobSummary> {
     return this.repo.retryDeletionJobByUser(userId, jobId);
   }
+
+  async deleteAccountAndData(userId: string): Promise<{
+    deletedDocumentCount: number;
+    deletionJobId: string | null;
+    storageKeysCount: number;
+  }> {
+    return this.repo.initiateAccountDeletionAndPurgeUser(userId);
+  }
 }

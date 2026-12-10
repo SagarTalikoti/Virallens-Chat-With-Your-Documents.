@@ -3,6 +3,7 @@ import {
   AuthResponseSchema,
   ConversationDetailResponseSchema,
   ConversationListResponseSchema,
+  DeleteAccountResponseSchema,
   DeleteDocumentResponseSchema,
   DeletionJobListResponseSchema,
   DeletionJobSummarySchema,
@@ -10,7 +11,6 @@ import {
   DocumentPreviewResponseSchema,
   DocumentUnitsResponseSchema,
   DocumentVersionsResponseSchema,
-  LogoutResponseSchema,
   MessageCitationsResponseSchema,
   RagAskResponseSchema,
   ReplaceDocumentResponseSchema,
@@ -21,6 +21,7 @@ import {
   type AuthUser,
   type ConversationDetailResponse,
   type ConversationListResponse,
+  type DeleteAccountResponse,
   type DeleteDocumentResponse,
   type DeletionJobListResponse,
   type DeletionJobSummary,
@@ -29,11 +30,9 @@ import {
   type DocumentPreviewResponse,
   type DocumentUnitsResponse,
   type DocumentVersionsResponse,
-  type LoginRequest,
   type MessageCitationsResponse,
   type RagAskRequest,
   type RagAskResponse,
-  type RegisterRequest,
   type ReplaceDocumentResponse,
   type RetrievalQueryRequest,
   type RetrieveEvidenceResponse,
@@ -43,6 +42,23 @@ import {
 } from "@virallens/shared";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+
+type TokenGetter = () => Promise<string | null>;
+
+let activeTokenGetter: TokenGetter | null = null;
+
+export function setClerkTokenGetter(getter: TokenGetter | null): void {
+  activeTokenGetter = getter;
+}
+
+export async function getAuthToken(): Promise<string | null> {
+  if (!activeTokenGetter) return null;
+  try {
+    return await activeTokenGetter();
+  } catch {
+    return null;
+  }
+}
 
 export class ApiRequestError extends Error {
   public readonly statusCode: number;
@@ -81,15 +97,29 @@ async function parseErrorResponse(res: Response): Promise<ApiRequestError> {
   return new ApiRequestError(res.status, "REQUEST_FAILED", `Request failed (${res.status}).`);
 }
 
-export async function registerUser(input: RegisterRequest): Promise<AuthUser> {
-  const res = await fetch(`${API_BASE_URL}/auth/register`, {
-    method: "POST",
+async function apiJsonRequest<T>(
+  path: string,
+  schema: { safeParse: (input: unknown) => { success: true; data: T } | { success: false } },
+  options: { method?: "GET" | "POST" | "DELETE"; body?: unknown; errorLabel: string }
+): Promise<T> {
+  const token = await getAuthToken();
+  const headers: Record<string, string> = {};
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  if (options.method && options.method !== "GET") {
+    headers["X-Requested-With"] = "ViralLens";
+  }
+  if (options.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
+
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    method: options.method ?? "GET",
     credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Requested-With": "ViralLens",
-    },
-    body: JSON.stringify(input),
+    cache: "no-store",
+    headers,
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
 
   if (!res.ok) {
@@ -97,74 +127,29 @@ export async function registerUser(input: RegisterRequest): Promise<AuthUser> {
   }
 
   const json: unknown = await res.json();
-  const parsed = AuthResponseSchema.safeParse(json);
+  const parsed = schema.safeParse(json);
   if (!parsed.success) {
-    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected authentication response.");
+    throw new ApiRequestError(
+      500,
+      "INVALID_RESPONSE",
+      `Unexpected ${options.errorLabel} response.`
+    );
   }
-  return parsed.data.user;
+  return parsed.data;
 }
 
-export async function loginUser(input: LoginRequest): Promise<AuthUser> {
-  const res = await fetch(`${API_BASE_URL}/auth/login`, {
-    method: "POST",
-    credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Requested-With": "ViralLens",
-    },
-    body: JSON.stringify(input),
+export async function getCurrentUser(): Promise<AuthUser> {
+  const res = await apiJsonRequest("/api/auth/me", AuthResponseSchema, {
+    errorLabel: "authentication",
   });
-
-  if (!res.ok) {
-    throw await parseErrorResponse(res);
-  }
-
-  const json: unknown = await res.json();
-  const parsed = AuthResponseSchema.safeParse(json);
-  if (!parsed.success) {
-    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected authentication response.");
-  }
-  return parsed.data.user;
+  return res.user;
 }
 
-export async function logoutUser(): Promise<void> {
-  const res = await fetch(`${API_BASE_URL}/auth/logout`, {
-    method: "POST",
-    credentials: "include",
-    headers: {
-      "X-Requested-With": "ViralLens",
-    },
+export async function deleteAccount(): Promise<DeleteAccountResponse> {
+  return apiJsonRequest("/api/auth/account", DeleteAccountResponseSchema, {
+    method: "DELETE",
+    errorLabel: "account deletion",
   });
-
-  if (!res.ok && res.status !== 401) {
-    throw await parseErrorResponse(res);
-  }
-
-  if (res.ok) {
-    const json: unknown = await res.json();
-    LogoutResponseSchema.parse(json);
-  }
-}
-
-export async function logoutAllSessions(): Promise<number> {
-  const res = await fetch(`${API_BASE_URL}/auth/logout-all`, {
-    method: "POST",
-    credentials: "include",
-    headers: {
-      "X-Requested-With": "ViralLens",
-    },
-  });
-
-  if (!res.ok && res.status !== 401) {
-    throw await parseErrorResponse(res);
-  }
-
-  if (res.ok) {
-    const json: unknown = await res.json();
-    const parsed = LogoutResponseSchema.parse(json);
-    return parsed.revokedCount ?? 0;
-  }
-  return 0;
 }
 
 export async function listDocuments(query: DocumentListQuery = {}): Promise<DocumentListResponse> {
@@ -174,22 +159,9 @@ export async function listDocuments(query: DocumentListQuery = {}): Promise<Docu
   if (query.stage) params.set("stage", query.stage);
   const qs = params.toString();
 
-  const res = await fetch(`${API_BASE_URL}/api/documents${qs ? `?${qs}` : ""}`, {
-    method: "GET",
-    credentials: "include",
-    cache: "no-store",
+  return apiJsonRequest(`/api/documents${qs ? `?${qs}` : ""}`, DocumentListResponseSchema, {
+    errorLabel: "documents",
   });
-
-  if (!res.ok) {
-    throw await parseErrorResponse(res);
-  }
-
-  const json: unknown = await res.json();
-  const parsed = DocumentListResponseSchema.safeParse(json);
-  if (!parsed.success) {
-    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected documents response.");
-  }
-  return parsed.data;
 }
 
 function uploadMultipartWithProgress<T>(
@@ -199,62 +171,71 @@ function uploadMultipartWithProgress<T>(
   options: { title?: string; onProgress?: (percent: number) => void } = {}
 ): Promise<T> {
   return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", url);
-    xhr.withCredentials = true;
-    xhr.setRequestHeader("X-Requested-With", "ViralLens");
-
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable && options.onProgress) {
-        const pct = Math.min(100, Math.round((event.loaded / event.total) * 100));
-        options.onProgress(pct);
-      }
-    };
-
-    xhr.onload = () => {
-      let rawJson: unknown;
-      try {
-        rawJson = JSON.parse(xhr.responseText);
-      } catch {
-        reject(new ApiRequestError(xhr.status, "UPLOAD_FAILED", "Upload failed."));
-        return;
-      }
-
-      if (xhr.status >= 200 && xhr.status < 300) {
-        const parsed = schema.safeParse(rawJson);
-        if (!parsed.success) {
-          reject(new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected upload response."));
-          return;
+    void getAuthToken()
+      .then((token) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", url);
+        xhr.withCredentials = true;
+        xhr.setRequestHeader("X-Requested-With", "ViralLens");
+        if (token) {
+          xhr.setRequestHeader("Authorization", `Bearer ${token}`);
         }
-        resolve(parsed.data);
-        return;
-      }
 
-      const errParsed = ApiErrorEnvelopeSchema.safeParse(rawJson);
-      if (errParsed.success) {
-        reject(
-          new ApiRequestError(
-            xhr.status,
-            errParsed.data.error.code,
-            errParsed.data.error.message,
-            errParsed.data.error.details
-          )
-        );
-        return;
-      }
-      reject(new ApiRequestError(xhr.status, "UPLOAD_FAILED", `Upload failed (${xhr.status}).`));
-    };
+        xhr.upload.onprogress = (event) => {
+          if (event.lengthComputable && options.onProgress) {
+            const pct = Math.min(100, Math.round((event.loaded / event.total) * 100));
+            options.onProgress(pct);
+          }
+        };
 
-    xhr.onerror = () => {
-      reject(new ApiRequestError(0, "NETWORK_ERROR", "Network error while uploading file."));
-    };
+        xhr.onload = () => {
+          let rawJson: unknown;
+          try {
+            rawJson = JSON.parse(xhr.responseText);
+          } catch {
+            reject(new ApiRequestError(xhr.status, "UPLOAD_FAILED", "Upload failed."));
+            return;
+          }
 
-    const formData = new FormData();
-    formData.append("file", file);
-    if (options.title && options.title.trim().length > 0) {
-      formData.append("title", options.title.trim());
-    }
-    xhr.send(formData);
+          if (xhr.status >= 200 && xhr.status < 300) {
+            const parsed = schema.safeParse(rawJson);
+            if (!parsed.success) {
+              reject(new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected upload response."));
+              return;
+            }
+            resolve(parsed.data);
+            return;
+          }
+
+          const errParsed = ApiErrorEnvelopeSchema.safeParse(rawJson);
+          if (errParsed.success) {
+            reject(
+              new ApiRequestError(
+                xhr.status,
+                errParsed.data.error.code,
+                errParsed.data.error.message,
+                errParsed.data.error.details
+              )
+            );
+            return;
+          }
+          reject(
+            new ApiRequestError(xhr.status, "UPLOAD_FAILED", `Upload failed (${xhr.status}).`)
+          );
+        };
+
+        xhr.onerror = () => {
+          reject(new ApiRequestError(0, "NETWORK_ERROR", "Network error while uploading file."));
+        };
+
+        const formData = new FormData();
+        formData.append("file", file);
+        if (options.title && options.title.trim().length > 0) {
+          formData.append("title", options.title.trim());
+        }
+        xhr.send(formData);
+      })
+      .catch(reject);
   });
 }
 
@@ -289,146 +270,64 @@ export function getDocumentDownloadEndpoint(documentId: string, versionId?: stri
 }
 
 export async function getDocumentVersions(documentId: string): Promise<DocumentVersionsResponse> {
-  const res = await fetch(
-    `${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}/versions`,
-    {
-      method: "GET",
-      credentials: "include",
-      cache: "no-store",
-    }
+  return apiJsonRequest(
+    `/api/documents/${encodeURIComponent(documentId)}/versions`,
+    DocumentVersionsResponseSchema,
+    { errorLabel: "document versions" }
   );
-  if (!res.ok) {
-    throw await parseErrorResponse(res);
-  }
-  const json: unknown = await res.json();
-  const parsed = DocumentVersionsResponseSchema.safeParse(json);
-  if (!parsed.success) {
-    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected document versions response.");
-  }
-  return parsed.data;
 }
 
 export async function retryDocumentVersion(
   documentId: string,
   versionId: string
 ): Promise<RetryExtractionResponse> {
-  const res = await fetch(
-    `${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}/versions/${encodeURIComponent(versionId)}/retry`,
-    {
-      method: "POST",
-      credentials: "include",
-      headers: {
-        "X-Requested-With": "ViralLens",
-      },
-    }
+  return apiJsonRequest(
+    `/api/documents/${encodeURIComponent(documentId)}/versions/${encodeURIComponent(versionId)}/retry`,
+    RetryExtractionResponseSchema,
+    { method: "POST", errorLabel: "version retry" }
   );
-  if (!res.ok) {
-    throw await parseErrorResponse(res);
-  }
-  const json: unknown = await res.json();
-  const parsed = RetryExtractionResponseSchema.safeParse(json);
-  if (!parsed.success) {
-    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected version retry response.");
-  }
-  return parsed.data;
 }
 
 export async function deleteDocument(documentId: string): Promise<DeleteDocumentResponse> {
-  const res = await fetch(`${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}`, {
-    method: "DELETE",
-    credentials: "include",
-    headers: {
-      "X-Requested-With": "ViralLens",
-    },
-  });
-  if (!res.ok) {
-    throw await parseErrorResponse(res);
-  }
-  const json: unknown = await res.json();
-  const parsed = DeleteDocumentResponseSchema.safeParse(json);
-  if (!parsed.success) {
-    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected document deletion response.");
-  }
-  return parsed.data;
+  return apiJsonRequest(
+    `/api/documents/${encodeURIComponent(documentId)}`,
+    DeleteDocumentResponseSchema,
+    { method: "DELETE", errorLabel: "document deletion" }
+  );
 }
 
 export async function listDeletionJobs(): Promise<DeletionJobListResponse> {
-  const res = await fetch(`${API_BASE_URL}/api/documents/deletions`, {
-    method: "GET",
-    credentials: "include",
-    cache: "no-store",
+  return apiJsonRequest("/api/documents/deletions", DeletionJobListResponseSchema, {
+    errorLabel: "deletion jobs",
   });
-  if (!res.ok) {
-    throw await parseErrorResponse(res);
-  }
-  const json: unknown = await res.json();
-  const parsed = DeletionJobListResponseSchema.safeParse(json);
-  if (!parsed.success) {
-    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected deletion jobs response.");
-  }
-  return parsed.data;
 }
 
 export async function retryDeletionJob(jobId: string): Promise<DeletionJobSummary> {
-  const res = await fetch(
-    `${API_BASE_URL}/api/documents/deletions/${encodeURIComponent(jobId)}/retry`,
-    {
-      method: "POST",
-      credentials: "include",
-      headers: {
-        "X-Requested-With": "ViralLens",
-      },
-    }
+  return apiJsonRequest(
+    `/api/documents/deletions/${encodeURIComponent(jobId)}/retry`,
+    DeletionJobSummarySchema,
+    { method: "POST", errorLabel: "retry deletion" }
   );
-  if (!res.ok) {
-    throw await parseErrorResponse(res);
-  }
-  const json: unknown = await res.json();
-  const parsed = DeletionJobSummarySchema.safeParse(json);
-  if (!parsed.success) {
-    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected retry deletion response.");
-  }
-  return parsed.data;
 }
 
 export async function getDocumentExtractedUnits(
   documentId: string
 ): Promise<DocumentUnitsResponse> {
-  const res = await fetch(`${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}/units`, {
-    method: "GET",
-    credentials: "include",
-    cache: "no-store",
-  });
-  if (!res.ok) {
-    throw await parseErrorResponse(res);
-  }
-  const json: unknown = await res.json();
-  const parsed = DocumentUnitsResponseSchema.safeParse(json);
-  if (!parsed.success) {
-    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected extracted units response.");
-  }
-  return parsed.data;
+  return apiJsonRequest(
+    `/api/documents/${encodeURIComponent(documentId)}/units`,
+    DocumentUnitsResponseSchema,
+    { errorLabel: "extracted units" }
+  );
 }
 
 export async function retryDocumentExtraction(
   documentId: string
 ): Promise<RetryExtractionResponse> {
-  const res = await fetch(`${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}/retry`, {
-    method: "POST",
-    credentials: "include",
-    headers: {
-      "X-Requested-With": "ViralLens",
-    },
-  });
-  if (!res.ok) {
-    throw await parseErrorResponse(res);
-  }
-  const json: unknown = await res.json();
-  const parsed = RetryExtractionResponseSchema.safeParse(json);
-  if (!parsed.success) {
-    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected retry response.");
-  }
-  return parsed.data;
+  return apiJsonRequest(
+    `/api/documents/${encodeURIComponent(documentId)}/retry`,
+    RetryExtractionResponseSchema,
+    { method: "POST", errorLabel: "retry" }
+  );
 }
 
 export function getDocumentInlineContentUrl(documentId: string, versionId?: string): string {
@@ -441,143 +340,61 @@ export async function getDocumentPreview(
   versionId?: string
 ): Promise<DocumentPreviewResponse> {
   const qs = versionId ? `?versionId=${encodeURIComponent(versionId)}` : "";
-  const res = await fetch(
-    `${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}/preview${qs}`,
-    {
-      method: "GET",
-      credentials: "include",
-      cache: "no-store",
-    }
+  return apiJsonRequest(
+    `/api/documents/${encodeURIComponent(documentId)}/preview${qs}`,
+    DocumentPreviewResponseSchema,
+    { errorLabel: "document preview" }
   );
-  if (!res.ok) {
-    throw await parseErrorResponse(res);
-  }
-  const json: unknown = await res.json();
-  const parsed = DocumentPreviewResponseSchema.safeParse(json);
-  if (!parsed.success) {
-    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected document preview response.");
-  }
-  return parsed.data;
 }
 
 export async function getVerifiedCitationDetail(
   citationId: string
 ): Promise<VerifiedCitationDetail> {
-  const res = await fetch(`${API_BASE_URL}/api/citations/${encodeURIComponent(citationId)}`, {
-    method: "GET",
-    credentials: "include",
-    cache: "no-store",
-  });
-  if (!res.ok) {
-    throw await parseErrorResponse(res);
-  }
-  const json: unknown = await res.json();
-  const parsed = VerifiedCitationDetailSchema.safeParse(json);
-  if (!parsed.success) {
-    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected citation detail response.");
-  }
-  return parsed.data;
+  return apiJsonRequest(
+    `/api/citations/${encodeURIComponent(citationId)}`,
+    VerifiedCitationDetailSchema,
+    { errorLabel: "citation detail" }
+  );
 }
 
 export async function getMessageCitations(messageId: string): Promise<MessageCitationsResponse> {
-  const res = await fetch(
-    `${API_BASE_URL}/api/messages/${encodeURIComponent(messageId)}/citations`,
-    {
-      method: "GET",
-      credentials: "include",
-      cache: "no-store",
-    }
+  return apiJsonRequest(
+    `/api/messages/${encodeURIComponent(messageId)}/citations`,
+    MessageCitationsResponseSchema,
+    { errorLabel: "message citations" }
   );
-  if (!res.ok) {
-    throw await parseErrorResponse(res);
-  }
-  const json: unknown = await res.json();
-  const parsed = MessageCitationsResponseSchema.safeParse(json);
-  if (!parsed.success) {
-    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected message citations response.");
-  }
-  return parsed.data;
 }
 
 export async function retrieveRagEvidence(
   input: RetrievalQueryRequest
 ): Promise<RetrieveEvidenceResponse> {
-  const res = await fetch(`${API_BASE_URL}/api/rag/retrieve`, {
+  return apiJsonRequest("/api/rag/retrieve", RetrieveEvidenceResponseSchema, {
     method: "POST",
-    credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Requested-With": "ViralLens",
-    },
-    body: JSON.stringify(input),
+    body: input,
+    errorLabel: "retrieval",
   });
-  if (!res.ok) {
-    throw await parseErrorResponse(res);
-  }
-  const json: unknown = await res.json();
-  const parsed = RetrieveEvidenceResponseSchema.safeParse(json);
-  if (!parsed.success) {
-    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected retrieval response.");
-  }
-  return parsed.data;
 }
 
 export async function askRagQuestion(input: RagAskRequest): Promise<RagAskResponse> {
-  const res = await fetch(`${API_BASE_URL}/api/rag/ask`, {
+  return apiJsonRequest("/api/rag/ask", RagAskResponseSchema, {
     method: "POST",
-    credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Requested-With": "ViralLens",
-    },
-    body: JSON.stringify(input),
+    body: input,
+    errorLabel: "RAG answer",
   });
-  if (!res.ok) {
-    throw await parseErrorResponse(res);
-  }
-  const json: unknown = await res.json();
-  const parsed = RagAskResponseSchema.safeParse(json);
-  if (!parsed.success) {
-    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected RAG answer response.");
-  }
-  return parsed.data;
 }
 
 export async function listConversations(): Promise<ConversationListResponse> {
-  const res = await fetch(`${API_BASE_URL}/api/conversations`, {
-    method: "GET",
-    credentials: "include",
-    cache: "no-store",
+  return apiJsonRequest("/api/conversations", ConversationListResponseSchema, {
+    errorLabel: "conversations",
   });
-  if (!res.ok) {
-    throw await parseErrorResponse(res);
-  }
-  const json: unknown = await res.json();
-  const parsed = ConversationListResponseSchema.safeParse(json);
-  if (!parsed.success) {
-    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected conversations response.");
-  }
-  return parsed.data;
 }
 
 export async function getConversationDetail(
   conversationId: string
 ): Promise<ConversationDetailResponse> {
-  const res = await fetch(
-    `${API_BASE_URL}/api/conversations/${encodeURIComponent(conversationId)}`,
-    {
-      method: "GET",
-      credentials: "include",
-      cache: "no-store",
-    }
+  return apiJsonRequest(
+    `/api/conversations/${encodeURIComponent(conversationId)}`,
+    ConversationDetailResponseSchema,
+    { errorLabel: "conversation detail" }
   );
-  if (!res.ok) {
-    throw await parseErrorResponse(res);
-  }
-  const json: unknown = await res.json();
-  const parsed = ConversationDetailResponseSchema.safeParse(json);
-  if (!parsed.success) {
-    throw new ApiRequestError(500, "INVALID_RESPONSE", "Unexpected conversation detail response.");
-  }
-  return parsed.data;
 }

@@ -59,12 +59,12 @@ describe.skipIf(!RUN_DB_TESTS)("PostgreSQL schema, pgvector, versioning, and job
     expect(initialStatus.every((m) => m.status === "pending")).toBe(true);
 
     const firstRun = await runMigrations(testPool, migrationsDir);
-    expect(firstRun.applied).toHaveLength(10);
+    expect(firstRun.applied).toHaveLength(11);
     expect(firstRun.alreadyApplied).toHaveLength(0);
 
     const secondRun = await runMigrations(testPool, migrationsDir);
     expect(secondRun.applied).toHaveLength(0);
-    expect(secondRun.alreadyApplied).toHaveLength(10);
+    expect(secondRun.alreadyApplied).toHaveLength(11);
 
     const postStatus = await getMigrationStatus(testPool, migrationsDir);
     expect(postStatus.every((m) => m.status === "applied" && m.checksumMatch === true)).toBe(true);
@@ -74,7 +74,7 @@ describe.skipIf(!RUN_DB_TESTS)("PostgreSQL schema, pgvector, versioning, and job
     expect(health).toEqual({ postgres: "up", pgvector: "up" });
   });
 
-  it("creates all 10 required tables, foreign keys, and vector/GIN indexes", async () => {
+  it("creates all required tables, foreign keys, and vector/GIN indexes", async () => {
     const tablesRes = await testPool.query<{ table_name: string }>(
       `SELECT table_name
        FROM information_schema.tables
@@ -93,7 +93,6 @@ describe.skipIf(!RUN_DB_TESTS)("PostgreSQL schema, pgvector, versioning, and job
       "messages",
       "processing_jobs",
       "schema_migrations",
-      "sessions",
       "users",
     ]);
 
@@ -109,12 +108,12 @@ describe.skipIf(!RUN_DB_TESTS)("PostgreSQL schema, pgvector, versioning, and job
 
   it("enforces single-active-version, composite tenant FKs, pgvector + FTS retrieval, and cascades", async () => {
     const userARes = await testPool.query<{ id: string }>(
-      `INSERT INTO users (email, name, password_hash)
-       VALUES ('alice@example.com', 'Alice', 'hash_a') RETURNING id`
+      `INSERT INTO users (id, email, name, auth_provider)
+       VALUES ('user_2clerkAlice', 'alice@example.com', 'Alice', 'clerk') RETURNING id`
     );
     const userBRes = await testPool.query<{ id: string }>(
-      `INSERT INTO users (email, name, password_hash)
-       VALUES ('bob@example.com', 'Bob', 'hash_b') RETURNING id`
+      `INSERT INTO users (id, email, name, auth_provider)
+       VALUES ('user_2clerkBob', 'bob@example.com', 'Bob', 'clerk') RETURNING id`
     );
     const userA = userARes.rows[0]!.id;
     const userB = userBRes.rows[0]!.id;

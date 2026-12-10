@@ -1,52 +1,14 @@
 import { z } from "zod";
 
-export const PASSWORD_MIN_LENGTH = 8;
-export const PASSWORD_MAX_LENGTH = 128;
-
-export const RegisterPasswordSchema = z
-  .string()
-  .min(PASSWORD_MIN_LENGTH, `Password must be at least ${PASSWORD_MIN_LENGTH} characters.`)
-  .max(PASSWORD_MAX_LENGTH, `Password must be at most ${PASSWORD_MAX_LENGTH} characters.`)
-  .refine((val) => /[a-z]/.test(val), "Password must include at least one lowercase letter.")
-  .refine((val) => /[A-Z]/.test(val), "Password must include at least one uppercase letter.")
-  .refine((val) => /[0-9]/.test(val), "Password must include at least one number.");
-
-export const RegisterRequestSchema = z
-  .object({
-    name: z
-      .string()
-      .trim()
-      .min(2, "Name must be at least 2 characters.")
-      .max(100, "Name must be at most 100 characters."),
-    email: z
-      .string()
-      .trim()
-      .email("Please enter a valid email address.")
-      .max(254, "Email address is too long.")
-      .transform((val) => val.toLowerCase()),
-    password: RegisterPasswordSchema,
-  })
-  .strict();
-
-export const LoginRequestSchema = z
-  .object({
-    email: z
-      .string()
-      .trim()
-      .email("Please enter a valid email address.")
-      .max(254, "Email address is too long.")
-      .transform((val) => val.toLowerCase()),
-    password: z
-      .string()
-      .min(1, "Password is required.")
-      .max(PASSWORD_MAX_LENGTH, "Password is too long."),
-  })
-  .strict();
+// Clerk user IDs take the form `user_<suffix>`, while migrated legacy accounts retain UUID IDs.
+export const AuthProviderSchema = z.enum(["clerk", "legacy"]);
 
 export const AuthUserSchema = z.object({
-  id: z.string().uuid(),
+  id: z.string().min(1),
   email: z.string().email(),
   name: z.string(),
+  imageUrl: z.string().nullable().optional(),
+  authProvider: AuthProviderSchema.optional(),
   createdAt: z.string(),
 });
 
@@ -54,13 +16,14 @@ export const AuthResponseSchema = z.object({
   user: AuthUserSchema,
 });
 
-export const LogoutResponseSchema = z.object({
+export const DeleteAccountResponseSchema = z.object({
   ok: z.literal(true),
-  revokedCount: z.number().int().nonnegative().optional(),
+  deletedDocumentCount: z.number().int().nonnegative(),
+  storageCleanupQueued: z.boolean(),
+  message: z.string(),
 });
 
-export type RegisterRequest = z.infer<typeof RegisterRequestSchema>;
-export type LoginRequest = z.infer<typeof LoginRequestSchema>;
+export type AuthProvider = z.infer<typeof AuthProviderSchema>;
 export type AuthUser = z.infer<typeof AuthUserSchema>;
 export type AuthResponse = z.infer<typeof AuthResponseSchema>;
-export type LogoutResponse = z.infer<typeof LogoutResponseSchema>;
+export type DeleteAccountResponse = z.infer<typeof DeleteAccountResponseSchema>;

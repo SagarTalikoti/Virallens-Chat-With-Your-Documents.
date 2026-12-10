@@ -1,4 +1,4 @@
-import { cookies } from "next/headers";
+import { auth } from "@clerk/nextjs/server";
 import {
   ConversationListResponseSchema,
   DeletionJobListResponseSchema,
@@ -10,91 +10,51 @@ import {
 
 const API_BASE_URL =
   process.env.API_INTERNAL_URL ?? process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
-const SESSION_COOKIE_NAME = process.env.SESSION_COOKIE_NAME ?? "virallens_session";
 
-export async function getServerDocuments(): Promise<DocumentListItem[]> {
-  const cookieStore = await cookies();
-  const sessionCookie = cookieStore.get(SESSION_COOKIE_NAME);
-  if (!sessionCookie?.value) {
-    return [];
-  }
-
+async function fetchAuthedJson<T>(
+  endpoint: string,
+  schema: { safeParse: (input: unknown) => { success: true; data: T } | { success: false } }
+): Promise<T | null> {
   try {
-    const res = await fetch(`${API_BASE_URL}/api/documents`, {
+    const authObj = await auth();
+    if (!authObj.userId) {
+      return null;
+    }
+    const token = await authObj.getToken();
+    if (!token) {
+      return null;
+    }
+
+    const res = await fetch(`${API_BASE_URL}${endpoint}`, {
       method: "GET",
       headers: {
-        Cookie: `${SESSION_COOKIE_NAME}=${sessionCookie.value}`,
+        Authorization: `Bearer ${token}`,
       },
       cache: "no-store",
       signal: AbortSignal.timeout(4000),
     });
-
     if (!res.ok) {
-      return [];
+      return null;
     }
-
     const json: unknown = await res.json();
-    const parsed = DocumentListResponseSchema.safeParse(json);
-    return parsed.success ? parsed.data.documents : [];
+    const parsed = schema.safeParse(json);
+    return parsed.success ? parsed.data : null;
   } catch {
-    return [];
+    return null;
   }
+}
+
+export async function getServerDocuments(): Promise<DocumentListItem[]> {
+  const data = await fetchAuthedJson("/api/documents", DocumentListResponseSchema);
+  return data?.documents ?? [];
 }
 
 export async function getServerConversations(): Promise<ConversationSummary[]> {
-  const cookieStore = await cookies();
-  const sessionCookie = cookieStore.get(SESSION_COOKIE_NAME);
-  if (!sessionCookie?.value) {
-    return [];
-  }
-
-  try {
-    const res = await fetch(`${API_BASE_URL}/api/conversations`, {
-      method: "GET",
-      headers: {
-        Cookie: `${SESSION_COOKIE_NAME}=${sessionCookie.value}`,
-      },
-      cache: "no-store",
-      signal: AbortSignal.timeout(4000),
-    });
-
-    if (!res.ok) {
-      return [];
-    }
-
-    const json: unknown = await res.json();
-    const parsed = ConversationListResponseSchema.safeParse(json);
-    return parsed.success ? parsed.data.conversations : [];
-  } catch {
-    return [];
-  }
+  const data = await fetchAuthedJson("/api/conversations", ConversationListResponseSchema);
+  return data?.conversations ?? [];
 }
 
 export async function getServerDeletionJobs(): Promise<DeletionJobSummary[]> {
-  const cookieStore = await cookies();
-  const sessionCookie = cookieStore.get(SESSION_COOKIE_NAME);
-  if (!sessionCookie?.value) {
-    return [];
-  }
-
-  try {
-    const res = await fetch(`${API_BASE_URL}/api/documents/deletions`, {
-      method: "GET",
-      headers: {
-        Cookie: `${SESSION_COOKIE_NAME}=${sessionCookie.value}`,
-      },
-      cache: "no-store",
-      signal: AbortSignal.timeout(4000),
-    });
-
-    if (!res.ok) {
-      return [];
-    }
-
-    const json: unknown = await res.json();
-    const parsed = DeletionJobListResponseSchema.safeParse(json);
-    return parsed.success ? parsed.data.jobs : [];
-  } catch {
-    return [];
-  }
+  const data = await fetchAuthedJson("/api/documents/deletions", DeletionJobListResponseSchema);
+  return data?.jobs ?? [];
 }

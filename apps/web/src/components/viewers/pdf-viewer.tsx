@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { DocumentExtractedUnit } from "@virallens/shared";
 import { AlertTriangle, ChevronLeft, ChevronRight, Loader2, ZoomIn, ZoomOut } from "lucide-react";
+import { getAuthToken } from "@/lib/api-client";
 import {
   computePdfHighlightRects,
   splitTextByHighlight,
@@ -56,9 +57,11 @@ export function PdfViewer({
         const pdfjs = await import("pdfjs-dist");
         pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
 
+        const token = await getAuthToken();
         const loadingTask = pdfjs.getDocument({
           url: contentUrl,
           withCredentials: true,
+          httpHeaders: token ? { Authorization: `Bearer ${token}` } : undefined,
         });
         cleanupTask = () => loadingTask.destroy();
 

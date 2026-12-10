@@ -1,3 +1,4 @@
+import type { ClerkClient } from "@clerk/express";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express, { type Express } from "express";
@@ -13,9 +14,10 @@ import { createCsrfOriginMiddleware } from "./middleware/csrf.js";
 import { createErrorHandler } from "./middleware/error-handler.js";
 import { requestIdMiddleware } from "./middleware/request-id.js";
 import { createRequireAuthMiddleware } from "./middleware/require-auth.js";
-import { AuthRepository } from "./modules/auth/auth.repo.js";
+import { AuthRepository, type ClerkProfileResolver } from "./modules/auth/auth.repo.js";
 import { createAuthRouter } from "./modules/auth/auth.routes.js";
 import { AuthService } from "./modules/auth/auth.service.js";
+import { createClerkWebhookRouter } from "./modules/auth/webhook.routes.js";
 import { CitationsRepository } from "./modules/citations/citations.repo.js";
 import { createCitationsRouter } from "./modules/citations/citations.routes.js";
 import { CitationsService } from "./modules/citations/citations.service.js";
@@ -46,12 +48,12 @@ export interface CreateAppOptions {
   checkReadiness: () => Promise<DatabaseHealth>;
   pool?: Pool;
   auth?: {
-    sessionSecret: string;
-    cookieName: string;
-    sessionTtlHours: number;
-    isProduction: boolean;
-    rateLimitWindowMs: number;
-    rateLimitMax: number;
+    clerkPublishableKey: string;
+    clerkSecretKey: string;
+    clerkJwtKey?: string;
+    clerkWebhookSecret?: string;
+    clerkClient?: ClerkClient;
+    resolveClerkProfile?: ClerkProfileResolver;
   };
   documents?: {
     storage: StorageProvider;
@@ -71,7 +73,6 @@ export interface CreateAppOptions {
 export function createApp(options: CreateAppOptions): Express {
   const app = express();
   const allowedOrigin = new URL(options.corsOrigin).origin;
-  const cookieName = options.auth?.cookieName ?? "virallens_session";
 
   app.disable("x-powered-by");
   app.use(requestIdMiddleware);
@@ -90,6 +91,7 @@ export function createApp(options: CreateAppOptions): Express {
         callback(new ForbiddenError("Origin not allowed by CORS.", "CORS_ORIGIN_FORBIDDEN"));
       },
       credentials: true,
+      allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
     })
   );
   app.use(
@@ -99,6 +101,33 @@ export function createApp(options: CreateAppOptions): Express {
     })
   );
   app.use(cookieParser());
+
+  let sharedAuthService: AuthService | null = null;
+  let sharedDeletionService: DeletionService | null = null;
+  if (options.pool && options.auth) {
+    const deletionRepo = new DeletionRepository(options.pool);
+    sharedDeletionService = new DeletionService(deletionRepo);
+    const authRepo = new AuthRepository(options.pool);
+    sharedAuthService = new AuthService(authRepo, sharedDeletionService, {
+      clerkPublishableKey: options.auth.clerkPublishableKey,
+      clerkSecretKey: options.auth.clerkSecretKey,
+      clerkJwtKey: options.auth.clerkJwtKey,
+      clerkClient: options.auth.clerkClient,
+      resolveClerkProfile: options.auth.resolveClerkProfile,
+    });
+
+    // Svix requires raw unparsed JSON bytes before express.json() runs
+    app.use(
+      "/api/webhooks",
+      express.raw({ type: "application/json", limit: "1mb" }),
+      createClerkWebhookRouter({
+        webhookSecret: options.auth.clerkWebhookSecret,
+        authService: sharedAuthService,
+        logger: options.logger,
+      })
+    );
+  }
+
   app.use(express.json({ limit: "1mb" }));
 
   const globalLimiter = rateLimit({
@@ -111,29 +140,21 @@ export function createApp(options: CreateAppOptions): Express {
 
   app.use("/health", createHealthRouter({ checkReadiness: options.checkReadiness }));
 
-  app.use(createCsrfOriginMiddleware(allowedOrigin, cookieName));
+  app.use(createCsrfOriginMiddleware(allowedOrigin));
 
-  if (options.pool && options.auth) {
-    const authRepo = new AuthRepository(options.pool);
-    const authService = new AuthService(authRepo, {
-      sessionSecret: options.auth.sessionSecret,
-      sessionTtlHours: options.auth.sessionTtlHours,
-    });
+  if (options.pool && options.auth && sharedAuthService && sharedDeletionService) {
     const requireAuth = createRequireAuthMiddleware({
-      cookieName: options.auth.cookieName,
-      isProduction: options.auth.isProduction,
-      authService,
+      clerkSecretKey: options.auth.clerkSecretKey,
+      clerkJwtKey: options.auth.clerkJwtKey,
+      authorizedParties: [allowedOrigin],
+      authService: sharedAuthService,
     });
 
     app.use(
-      "/auth",
+      "/api/auth",
       createAuthRouter({
-        authService,
+        authService: sharedAuthService,
         requireAuth,
-        cookieName: options.auth.cookieName,
-        isProduction: options.auth.isProduction,
-        rateLimitWindowMs: options.auth.rateLimitWindowMs,
-        rateLimitMax: options.auth.rateLimitMax,
       })
     );
 
@@ -141,8 +162,7 @@ export function createApp(options: CreateAppOptions): Express {
       const documentsRepo = new DocumentsRepository(options.pool);
       const ingestionRepo = new IngestionRepository(options.pool);
       const indexingRepo = new IndexingRepository(options.pool);
-      const deletionRepo = new DeletionRepository(options.pool);
-      const deletionService = new DeletionService(deletionRepo);
+      const deletionService = sharedDeletionService;
       const documentsService = new DocumentsService(
         documentsRepo,
         options.documents.storage,

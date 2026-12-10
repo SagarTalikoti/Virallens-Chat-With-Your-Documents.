@@ -4,6 +4,14 @@ import os from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
+import {
+  E2E_CLERK_PUBLISHABLE_KEY,
+  E2E_CLERK_SECRET_KEY,
+  attachClerkOfflineBrowserSession,
+  createClerkE2eKeyPair,
+  createClerkE2eProfileResolver,
+  signClerkE2eJwt,
+} from "./clerk-e2e-helpers.mjs";
 
 async function waitForHttpReady(url, timeoutMs = 20_000) {
   const start = Date.now();
@@ -118,18 +126,25 @@ async function main() {
       maxCompressionRatio: 100,
     };
 
+    const keyPair = createClerkE2eKeyPair();
+    const userId = "user_2e2eStage10User01";
     const app = createApp({
       corsOrigin: webOrigin,
       logger,
       checkReadiness: () => checkDatabaseHealth(testPool),
       pool: testPool,
       auth: {
-        sessionSecret: "stage10-e2e-session-secret-minimum-32-chars",
-        cookieName: "virallens_session",
-        sessionTtlHours: 24,
-        isProduction: false,
-        rateLimitWindowMs: 60_000,
-        rateLimitMax: 200,
+        clerkPublishableKey: E2E_CLERK_PUBLISHABLE_KEY,
+        clerkSecretKey: E2E_CLERK_SECRET_KEY,
+        clerkJwtKey: keyPair.publicKeyPem,
+        resolveClerkProfile: createClerkE2eProfileResolver({
+          [userId]: {
+            id: userId,
+            email: "lifecycle-e2e@example.com",
+            emailVerified: true,
+            name: "Lifecycle E2E User",
+          },
+        }),
       },
       documents: {
         storage,
@@ -208,21 +223,15 @@ async function main() {
       })();
     }, 250);
 
-    // Register user via API
-    const regRes = await fetch(`http://localhost:${apiPort}/auth/register`, {
-      method: "POST",
+    // Provision Clerk user via API
+    const clerkToken = signClerkE2eJwt(keyPair, { userId, authorizedParty: webOrigin });
+    const meRes = await fetch(`http://localhost:${apiPort}/api/auth/me`, {
+      method: "GET",
       headers: {
-        "Content-Type": "application/json",
-        Origin: webOrigin,
-        "X-Requested-With": "ViralLens",
+        Authorization: `Bearer ${clerkToken}`,
       },
-      body: JSON.stringify({
-        name: "Lifecycle E2E User",
-        email: "lifecycle-e2e@example.com",
-        password: "Password123",
-      }),
     });
-    assert.equal(regRes.status, 201);
+    assert.equal(meRes.status, 200);
 
     // Boot compiled Next.js server
     nextProc = spawn("node", ["node_modules/next/dist/bin/next", "start", "-p", String(webPort)], {
@@ -232,12 +241,16 @@ async function main() {
         PORT: String(webPort),
         API_INTERNAL_URL: `http://localhost:${apiPort}`,
         NEXT_PUBLIC_API_URL: `http://localhost:${apiPort}`,
-        SESSION_COOKIE_NAME: "virallens_session",
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: E2E_CLERK_PUBLISHABLE_KEY,
+        CLERK_SECRET_KEY: E2E_CLERK_SECRET_KEY,
+        CLERK_JWT_KEY: keyPair.publicKeyPem,
+        NEXT_PUBLIC_CLERK_SIGN_IN_URL: "/sign-in",
+        NEXT_PUBLIC_CLERK_SIGN_UP_URL: "/sign-up",
       },
       stdio: "pipe",
     });
 
-    await waitForHttpReady(`${webOrigin}/login`, 25_000);
+    await waitForHttpReady(`${webOrigin}/`, 25_000);
 
     const chromePath = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
     browser = await chromium.launch({
@@ -300,11 +313,9 @@ async function main() {
       "utf8"
     );
 
-    // 1. Login -> Dashboard -> Documents
-    await page.goto(`${webOrigin}/login`, { waitUntil: "networkidle" });
-    await page.fill('input[type="email"]', "lifecycle-e2e@example.com");
-    await page.fill('input[type="password"]', "Password123");
-    await Promise.all([page.waitForURL("**/dashboard"), page.click('button[type="submit"]')]);
+    // 1. Authenticated session -> Dashboard -> Documents
+    await attachClerkOfflineBrowserSession(context, page, clerkToken);
+    await page.goto(`${webOrigin}/dashboard`, { waitUntil: "networkidle" });
     await Promise.all([
       page.waitForURL("**/documents"),
       page.click('[data-testid="desktop-nav-documents"]'),

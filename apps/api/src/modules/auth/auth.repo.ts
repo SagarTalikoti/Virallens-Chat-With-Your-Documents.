@@ -1,30 +1,25 @@
 import type { AuthUser } from "@virallens/shared";
 import type { Pool } from "pg";
-import { ConflictError } from "../../lib/errors.js";
+import { withTransaction } from "../../lib/db.js";
+import { ConflictError, ForbiddenError } from "../../lib/errors.js";
 
-export interface UserWithPasswordRow {
+export interface ClerkUserProfile {
   id: string;
   email: string;
+  emailVerified: boolean;
   name: string;
-  password_hash: string;
-  created_at: Date;
+  imageUrl?: string | null;
 }
+
+export type ClerkProfileResolver = (userId: string) => Promise<ClerkUserProfile | null>;
 
 interface UserRow {
   id: string;
   email: string;
   name: string;
+  image_url: string | null;
+  auth_provider: "clerk" | "legacy";
   created_at: Date;
-}
-
-interface SessionLookupRow {
-  session_id: string;
-  expires_at: Date;
-  last_seen_at: Date;
-  user_id: string;
-  email: string;
-  name: string;
-  user_created_at: Date;
 }
 
 function mapUserRow(row: UserRow): AuthUser {
@@ -32,148 +27,120 @@ function mapUserRow(row: UserRow): AuthUser {
     id: row.id,
     email: row.email,
     name: row.name,
+    imageUrl: row.image_url,
+    authProvider: row.auth_provider,
     createdAt: row.created_at.toISOString(),
   };
-}
-
-function isPgUniqueViolation(err: unknown): boolean {
-  return (
-    typeof err === "object" &&
-    err !== null &&
-    "code" in err &&
-    (err as { code?: unknown }).code === "23505"
-  );
 }
 
 export class AuthRepository {
   constructor(private readonly pool: Pool) {}
 
-  async createUser(input: {
-    name: string;
-    email: string;
-    passwordHash: string;
-  }): Promise<AuthUser> {
-    try {
-      const result = await this.pool.query<UserRow>(
-        `INSERT INTO users (name, email, password_hash)
-         VALUES ($1, LOWER($2), $3)
-         RETURNING id, email, name, created_at`,
-        [input.name.trim(), input.email.trim().toLowerCase(), input.passwordHash]
-      );
-      const row = result.rows[0];
-      if (!row) {
-        throw new Error("Failed to insert user record.");
-      }
-      return mapUserRow(row);
-    } catch (err) {
-      if (isPgUniqueViolation(err)) {
-        throw new ConflictError(
-          "An account with this email address already exists.",
-          "EMAIL_ALREADY_EXISTS"
-        );
-      }
-      throw err;
-    }
-  }
-
-  async findUserByEmail(email: string): Promise<UserWithPasswordRow | null> {
-    const result = await this.pool.query<UserWithPasswordRow>(
-      `SELECT id, email, name, password_hash, created_at
+  async findUserById(id: string): Promise<AuthUser | null> {
+    const res = await this.pool.query<UserRow>(
+      `SELECT id, email, name, image_url, auth_provider, created_at
        FROM users
-       WHERE email = LOWER($1)
-       LIMIT 1`,
-      [email.trim().toLowerCase()]
+       WHERE id = $1`,
+      [id]
     );
-    return result.rows[0] ?? null;
+    const row = res.rows[0];
+    return row ? mapUserRow(row) : null;
   }
 
-  async createSession(input: {
-    userId: string;
-    tokenHash: string;
-    expiresAt: Date;
-  }): Promise<{ id: string; expiresAt: Date }> {
-    const result = await this.pool.query<{ id: string; expires_at: Date }>(
-      `INSERT INTO sessions (user_id, token_hash, expires_at)
-       VALUES ($1, $2, $3)
-       RETURNING id, expires_at`,
-      [input.userId, input.tokenHash, input.expiresAt]
-    );
-    const row = result.rows[0];
-    if (!row) {
-      throw new Error("Failed to create session record.");
-    }
-    return { id: row.id, expiresAt: row.expires_at };
-  }
+  async upsertClerkUser(profile: ClerkUserProfile): Promise<AuthUser> {
+    const normalizedEmail = profile.email.trim().toLowerCase();
+    const trimmedName = profile.name.trim() || normalizedEmail.split("@")[0] || "ViralLens User";
+    const imageUrl = profile.imageUrl ?? null;
 
-  async findValidSessionByTokenHash(
-    tokenHash: string
-  ): Promise<{ sessionId: string; lastSeenAt: Date; user: AuthUser } | null> {
-    const result = await this.pool.query<SessionLookupRow>(
-      `SELECT
-         s.id AS session_id,
-         s.expires_at,
-         s.last_seen_at,
-         u.id AS user_id,
-         u.email,
-         u.name,
-         u.created_at AS user_created_at
-       FROM sessions s
-       JOIN users u ON u.id = s.user_id
-       WHERE s.token_hash = $1
-         AND s.expires_at > NOW()
-       LIMIT 1`,
-      [tokenHash]
-    );
-    const row = result.rows[0];
-    if (!row) {
-      return null;
-    }
-    return {
-      sessionId: row.session_id,
-      lastSeenAt: row.last_seen_at,
-      user: {
-        id: row.user_id,
-        email: row.email,
-        name: row.name,
-        createdAt: row.user_created_at.toISOString(),
-      },
-    };
-  }
+    return withTransaction(this.pool, async (client) => {
+      const byIdRes = await client.query<UserRow>(
+        `SELECT id, email, name, image_url, auth_provider, created_at
+         FROM users
+         WHERE id = $1
+         FOR UPDATE`,
+        [profile.id]
+      );
+      const byId = byIdRes.rows[0];
+      if (byId) {
+        if (byId.email !== normalizedEmail) {
+          const emailTakenRes = await client.query<{ id: string }>(
+            `SELECT id FROM users WHERE email = $1 AND id <> $2`,
+            [normalizedEmail, profile.id]
+          );
+          if (emailTakenRes.rows.length > 0) {
+            throw new ConflictError(
+              "An account with this email address already exists.",
+              "EMAIL_ALREADY_EXISTS"
+            );
+          }
+        }
 
-  async touchSessionLastSeen(sessionId: string): Promise<void> {
-    await this.pool.query(
-      `UPDATE sessions
-       SET last_seen_at = NOW()
-       WHERE id = $1
-         AND last_seen_at < NOW() - INTERVAL '5 minutes'`,
-      [sessionId]
-    );
-  }
+        const updatedRes = await client.query<UserRow>(
+          `UPDATE users
+           SET email = $2,
+               name = $3,
+               image_url = $4,
+               auth_provider = 'clerk'
+           WHERE id = $1
+           RETURNING id, email, name, image_url, auth_provider, created_at`,
+          [profile.id, normalizedEmail, trimmedName, imageUrl]
+        );
+        return mapUserRow(updatedRes.rows[0]!);
+      }
 
-  async revokeSessionById(sessionId: string, userId: string): Promise<number> {
-    const result = await this.pool.query(
-      `DELETE FROM sessions
-       WHERE id = $1 AND user_id = $2`,
-      [sessionId, userId]
-    );
-    return result.rowCount ?? 0;
-  }
+      const byEmailRes = await client.query<UserRow>(
+        `SELECT id, email, name, image_url, auth_provider, created_at
+         FROM users
+         WHERE email = $1
+         FOR UPDATE`,
+        [normalizedEmail]
+      );
+      const existingByEmail = byEmailRes.rows[0];
 
-  async revokeSessionByTokenHash(tokenHash: string): Promise<number> {
-    const result = await this.pool.query(
-      `DELETE FROM sessions
-       WHERE token_hash = $1`,
-      [tokenHash]
-    );
-    return result.rowCount ?? 0;
-  }
+      if (existingByEmail) {
+        if (existingByEmail.auth_provider !== "legacy") {
+          throw new ConflictError(
+            "An account with this email is already linked to a different user.",
+            "EMAIL_ALREADY_EXISTS"
+          );
+        }
 
-  async revokeAllUserSessions(userId: string): Promise<number> {
-    const result = await this.pool.query(
-      `DELETE FROM sessions
-       WHERE user_id = $1`,
-      [userId]
-    );
-    return result.rowCount ?? 0;
+        // Prevent pre-hijacking of legacy accounts via unverified Clerk emails
+        if (!profile.emailVerified) {
+          throw new ForbiddenError(
+            "Email address must be verified before linking an existing account.",
+            "EMAIL_VERIFICATION_REQUIRED"
+          );
+        }
+
+        // Migrate legacy user ID -> Clerk user ID; ON UPDATE CASCADE in 0011 updates tenant tables atomically
+        const migratedRes = await client.query<UserRow>(
+          `UPDATE users
+           SET id = $2,
+               name = $3,
+               image_url = $4,
+               auth_provider = 'clerk',
+               password_hash = NULL
+           WHERE id = $1
+           RETURNING id, email, name, image_url, auth_provider, created_at`,
+          [existingByEmail.id, profile.id, trimmedName, imageUrl]
+        );
+
+        await client.query(`UPDATE deletion_jobs SET user_id = $2 WHERE user_id = $1`, [
+          existingByEmail.id,
+          profile.id,
+        ]);
+
+        return mapUserRow(migratedRes.rows[0]!);
+      }
+
+      const insertedRes = await client.query<UserRow>(
+        `INSERT INTO users (id, email, name, image_url, auth_provider, password_hash)
+         VALUES ($1, $2, $3, $4, 'clerk', NULL)
+         RETURNING id, email, name, image_url, auth_provider, created_at`,
+        [profile.id, normalizedEmail, trimmedName, imageUrl]
+      );
+      return mapUserRow(insertedRes.rows[0]!);
+    });
   }
 }

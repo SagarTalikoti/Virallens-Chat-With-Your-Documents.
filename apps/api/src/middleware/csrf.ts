@@ -3,11 +3,14 @@ import { ForbiddenError } from "../lib/errors.js";
 
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
-export function createCsrfOriginMiddleware(allowedOrigin: string, sessionCookieName: string) {
+export function createCsrfOriginMiddleware(allowedOrigin: string) {
   const normalizedAllowedOrigin = new URL(allowedOrigin).origin;
 
   return (req: Request, _res: Response, next: NextFunction): void => {
-    if (!STATE_CHANGING_METHODS.has(req.method.toUpperCase())) {
+    if (
+      !STATE_CHANGING_METHODS.has(req.method.toUpperCase()) ||
+      req.path.startsWith("/api/webhooks/")
+    ) {
       next();
       return;
     }
@@ -38,15 +41,21 @@ export function createCsrfOriginMiddleware(allowedOrigin: string, sessionCookieN
       }
     }
 
+    // Bearer-authenticated API requests (non-cookie) are exempt from cookie CSRF, while __session cookie mutations require custom header
+    const authHeader = req.header("authorization");
+    if (authHeader && /^Bearer\s+.+$/i.test(authHeader)) {
+      next();
+      return;
+    }
+
     const cookies = req.cookies as Record<string, unknown> | undefined;
-    const sessionCookieVal = cookies?.[sessionCookieName];
-    const hasSessionCookie = typeof sessionCookieVal === "string" && sessionCookieVal.length > 0;
+    const hasClerkCookie = typeof cookies?.__session === "string" && cookies.__session.length > 0;
     const customClientHeader = req.header("x-requested-with");
 
-    if (hasSessionCookie && !customClientHeader) {
+    if (hasClerkCookie && !customClientHeader) {
       next(
         new ForbiddenError(
-          "Missing Origin or CSRF protection header for authenticated mutation.",
+          "Missing Origin or CSRF protection header for cookie-authenticated mutation.",
           "CSRF_PROTECTION_REQUIRED"
         )
       );

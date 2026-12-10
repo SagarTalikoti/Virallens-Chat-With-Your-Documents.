@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 export default async function SettingsPage() {
   const user = await getServerSessionUser();
   if (!user) {
-    redirect("/login");
+    redirect("/sign-in");
   }
 
   return (

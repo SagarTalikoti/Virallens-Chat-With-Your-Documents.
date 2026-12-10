@@ -7,7 +7,67 @@ import type {
   SourceLocation,
 } from "@virallens/shared";
 import { ChevronLeft, ChevronRight, ShieldAlert } from "lucide-react";
+import { getAuthToken } from "@/lib/api-client";
 import { splitTextByHighlight, tokenizeCodeLine } from "./text-highlight";
+
+function AuthenticatedImage({ src, alt }: { src: string; alt: string }) {
+  const [objectUrl, setObjectUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    let createdUrl: string | null = null;
+    setFailed(false);
+
+    void (async () => {
+      try {
+        const token = await getAuthToken();
+        const res = await fetch(src, {
+          credentials: "include",
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        });
+        if (!res.ok) {
+          if (!cancelled) setFailed(true);
+          return;
+        }
+        const blob = await res.blob();
+        createdUrl = URL.createObjectURL(blob);
+        if (!cancelled) {
+          setObjectUrl(createdUrl);
+        } else {
+          URL.revokeObjectURL(createdUrl);
+        }
+      } catch {
+        if (!cancelled) setFailed(true);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [src]);
+
+  if (failed) {
+    return (
+      <p className="text-xs text-status-error">
+        Unable to load authenticated image preview. Verified OCR output is shown below.
+      </p>
+    );
+  }
+  if (!objectUrl) {
+    return <div className="mx-auto h-48 w-full animate-pulse rounded bg-surface-secondary" />;
+  }
+  return (
+    <img
+      src={objectUrl}
+      alt={alt}
+      className="mx-auto max-h-96 rounded border border-line-subtle object-contain"
+    />
+  );
+}
 
 export interface NonPdfViewerProps {
   preview: DocumentPreviewResponse;
@@ -85,11 +145,7 @@ export function NonPdfViewer({
       <div className="space-y-4 overflow-auto p-4">
         <div className="rounded-md border border-line-subtle bg-surface-page p-3">
           {canImgRender ? (
-            <img
-              src={contentUrl}
-              alt={preview.title}
-              className="mx-auto max-h-96 rounded border border-line-subtle object-contain"
-            />
+            <AuthenticatedImage src={contentUrl} alt={preview.title} />
           ) : (
             <p className="text-xs text-ink-secondary">
               Browser native preview is unavailable for TIFF images. Verified OCR output is

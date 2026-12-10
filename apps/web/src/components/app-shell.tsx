@@ -3,18 +3,18 @@
 import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { SignOutButton, UserButton } from "@clerk/nextjs";
+import type { AuthUser } from "@virallens/shared";
 import {
   FileText,
   FolderOpen,
   LayoutDashboard,
+  LogOut,
   Menu,
   MessageSquareText,
   Settings,
   X,
 } from "lucide-react";
-import { LogoutButton } from "@/components/logout-button";
-
-import type { AuthUser } from "@virallens/shared";
 
 interface NavItem {
   href: string;
@@ -110,11 +110,23 @@ export function AppShell({
         </div>
 
         <div className="border-t border-line-subtle p-4">
-          <div className="mb-3">
-            <p className="truncate text-sm font-medium text-ink-primary">{user.name}</p>
-            <p className="truncate text-xs text-ink-secondary">{user.email}</p>
+          <div className="mb-3 flex items-center gap-2.5">
+            <UserButton userProfileMode="navigation" userProfileUrl="/settings" />
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium text-ink-primary">{user.name}</p>
+              <p className="truncate text-xs text-ink-secondary">{user.email}</p>
+            </div>
           </div>
-          <LogoutButton />
+          <SignOutButton redirectUrl="/">
+            <button
+              type="button"
+              data-testid="sign-out-btn"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-md border border-line-subtle bg-surface-page px-3 py-1.5 text-sm font-medium text-ink-primary transition-colors hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
+            >
+              <LogOut className="h-4 w-4 text-ink-secondary" aria-hidden="true" />
+              <span>Sign out</span>
+            </button>
+          </SignOutButton>
         </div>
       </aside>
 
@@ -143,13 +155,7 @@ export function AppShell({
 
         <div className="flex items-center gap-2">
           <span className="hidden text-xs text-ink-secondary sm:inline">{user.email}</span>
-          <Link
-            href="/settings"
-            aria-label="Account settings"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-line-subtle bg-surface-secondary text-xs font-semibold text-ink-primary hover:bg-surface-page focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
-          >
-            {user.name.trim().charAt(0).toUpperCase() || "U"}
-          </Link>
+          <UserButton userProfileMode="navigation" userProfileUrl="/settings" />
         </div>
       </header>
 
@@ -192,7 +198,15 @@ export function AppShell({
             <div className="border-t border-line-subtle pt-4">
               <p className="truncate text-sm font-medium text-ink-primary">{user.name}</p>
               <p className="mb-3 truncate text-xs text-ink-secondary">{user.email}</p>
-              <LogoutButton />
+              <SignOutButton redirectUrl="/">
+                <button
+                  type="button"
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-md border border-line-subtle bg-surface-page px-3 py-1.5 text-sm font-medium text-ink-primary transition-colors hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
+                >
+                  <LogOut className="h-4 w-4 text-ink-secondary" aria-hidden="true" />
+                  <span>Sign out</span>
+                </button>
+              </SignOutButton>
             </div>
           </div>
         </div>

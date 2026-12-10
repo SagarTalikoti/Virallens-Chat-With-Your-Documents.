@@ -1,4 +1,11 @@
+import fs from "node:fs";
+import path from "node:path";
 import type { NextConfig } from "next";
+
+const rootEnvPath = path.resolve(import.meta.dirname, "../../.env");
+if (!process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY && fs.existsSync(rootEnvPath)) {
+  process.loadEnvFile?.(rootEnvPath);
+}
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,

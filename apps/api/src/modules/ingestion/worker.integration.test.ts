@@ -13,6 +13,11 @@ import { createApp } from "../../app.js";
 import { runMigrations } from "../../db/migrator.js";
 import { checkDatabaseHealth, createDatabasePool } from "../../lib/db.js";
 import { createLogger } from "../../lib/logger.js";
+import {
+  createClerkTestKeyPair,
+  createStaticProfileResolver,
+  signClerkTestJwt,
+} from "../../test/clerk-test-helpers.js";
 import { S3StorageProvider } from "../storage/s3-storage.service.js";
 import type { StorageProvider } from "../storage/storage.types.js";
 import { IngestionRepository } from "./ingestion.repo.js";
@@ -30,26 +35,13 @@ const STORAGE_SECRET_KEY = process.env.STORAGE_SECRET_ACCESS_KEY ?? "minioadmin_
 
 const RUN_DB_TESTS = process.env.RUN_DB_TESTS === "1";
 const ALLOWED_ORIGIN = "http://localhost:3000";
-const COOKIE_NAME = "virallens_session";
-const SESSION_SECRET = "test-session-secret-minimum-32-characters-long";
+const TEST_PK = "pk_test_Y2xlcmsuZXhhbXBsZS5jb20k";
+const TEST_SK = "sk_test_example_secret_key";
 
 function buildDbUrl(baseUrl: string, databaseName: string): string {
   const parsed = new URL(baseUrl);
   parsed.pathname = `/${databaseName}`;
   return parsed.toString();
-}
-
-function extractSessionCookie(setCookieHeader: string[] | string | undefined): string {
-  const cookies = Array.isArray(setCookieHeader)
-    ? setCookieHeader
-    : setCookieHeader
-      ? [setCookieHeader]
-      : [];
-  const match = cookies.find((c) => c.startsWith(`${COOKIE_NAME}=`));
-  if (!match) {
-    throw new Error(`Missing ${COOKIE_NAME} cookie`);
-  }
-  return match.split(";")[0]!;
 }
 
 function buildSimplePdf(text: string): Buffer {
@@ -145,18 +137,33 @@ describe.skipIf(!RUN_DB_TESTS)("Stage 6 ingestion worker, persistence, retries &
     const registry = createDefaultExtractorRegistry({ ocrProvider: null });
     worker = new IngestionWorkerService(ingestionRepo, storage, registry, logger, { limits });
 
+    const keyPair = createClerkTestKeyPair();
+    userAId = "user_2workerAlice01";
+    const userBId = "user_2workerBob01";
+
     app = createApp({
       corsOrigin: ALLOWED_ORIGIN,
       logger,
       checkReadiness: () => checkDatabaseHealth(testPool),
       pool: testPool,
       auth: {
-        sessionSecret: SESSION_SECRET,
-        cookieName: COOKIE_NAME,
-        sessionTtlHours: 24,
-        isProduction: false,
-        rateLimitWindowMs: 60_000,
-        rateLimitMax: 50,
+        clerkPublishableKey: TEST_PK,
+        clerkSecretKey: TEST_SK,
+        clerkJwtKey: keyPair.publicKeyPem,
+        resolveClerkProfile: createStaticProfileResolver({
+          [userAId]: {
+            id: userAId,
+            email: "alice-worker@example.com",
+            emailVerified: true,
+            name: "Worker Alice",
+          },
+          [userBId]: {
+            id: userBId,
+            email: "bob-worker@example.com",
+            emailVerified: true,
+            name: "Worker Bob",
+          },
+        }),
       },
       documents: {
         storage,
@@ -171,18 +178,10 @@ describe.skipIf(!RUN_DB_TESTS)("Stage 6 ingestion worker, persistence, retries &
       },
     });
 
-    const regA = await request(app)
-      .post("/auth/register")
-      .set("Origin", ALLOWED_ORIGIN)
-      .send({ name: "Worker Alice", email: "alice-worker@example.com", password: "Password123" });
-    userACookie = extractSessionCookie(regA.headers["set-cookie"]);
-    userAId = (regA.body as { user: { id: string } }).user.id;
-
-    const regB = await request(app)
-      .post("/auth/register")
-      .set("Origin", ALLOWED_ORIGIN)
-      .send({ name: "Worker Bob", email: "bob-worker@example.com", password: "Password123" });
-    userBCookie = extractSessionCookie(regB.headers["set-cookie"]);
+    userACookie = `__session=${signClerkTestJwt(keyPair, { userId: userAId })}`;
+    userBCookie = `__session=${signClerkTestJwt(keyPair, { userId: userBId })}`;
+    await request(app).get("/api/auth/me").set("Cookie", userACookie).expect(200);
+    await request(app).get("/api/auth/me").set("Cookie", userBCookie).expect(200);
   });
 
   afterAll(async () => {

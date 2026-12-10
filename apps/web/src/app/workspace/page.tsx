@@ -13,7 +13,7 @@ export default async function WorkspacePage({
 }) {
   const user = await getServerSessionUser();
   if (!user) {
-    redirect("/login");
+    redirect("/sign-in");
   }
 
   const [initialDocuments, initialConversations, resolvedParams] = await Promise.all([

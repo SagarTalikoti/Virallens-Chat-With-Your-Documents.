@@ -20,16 +20,12 @@ const EnvSchema = z
     DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
     PG_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
 
-    SESSION_SECRET: z.string().min(16, "SESSION_SECRET must be at least 16 characters"),
-    SESSION_COOKIE_NAME: z.string().min(1).default("virallens_session"),
-    SESSION_TTL_HOURS: z.coerce
-      .number()
-      .int()
-      .min(1)
-      .max(24 * 90)
-      .default(168),
-    AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).max(3600_000).default(900_000),
-    AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(1000).default(15),
+    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: z
+      .string()
+      .min(1, "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY is required"),
+    CLERK_SECRET_KEY: z.string().min(1, "CLERK_SECRET_KEY is required"),
+    CLERK_JWT_KEY: z.string().optional(),
+    CLERK_WEBHOOK_SECRET: z.string().optional(),
 
     STORAGE_PROVIDER: z.enum(["s3"]).default("s3"),
     STORAGE_ENDPOINT: z.string().url().default("http://localhost:9000"),
@@ -86,11 +82,11 @@ const EnvSchema = z
     ANTHROPIC_API_KEY: z.string().optional(),
   })
   .superRefine((data, ctx) => {
-    if (data.NODE_ENV === "production" && data.SESSION_SECRET.length < 32) {
+    if (data.NODE_ENV === "production" && !data.CLERK_SECRET_KEY.startsWith("sk_")) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        path: ["SESSION_SECRET"],
-        message: "SESSION_SECRET must be at least 32 characters in production",
+        path: ["CLERK_SECRET_KEY"],
+        message: "CLERK_SECRET_KEY must be a valid Clerk secret key in production",
       });
     }
     if (data.CHUNK_TARGET_TOKENS > data.CHUNK_MAX_TOKENS) {

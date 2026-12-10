@@ -29,12 +29,10 @@ async function main(): Promise<void> {
     checkReadiness: () => checkDatabaseHealth(pool),
     pool,
     auth: {
-      sessionSecret: env.SESSION_SECRET,
-      cookieName: env.SESSION_COOKIE_NAME,
-      sessionTtlHours: env.SESSION_TTL_HOURS,
-      isProduction: env.NODE_ENV === "production",
-      rateLimitWindowMs: env.AUTH_RATE_LIMIT_WINDOW_MS,
-      rateLimitMax: env.AUTH_RATE_LIMIT_MAX,
+      clerkPublishableKey: env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,
+      clerkSecretKey: env.CLERK_SECRET_KEY,
+      clerkJwtKey: env.CLERK_JWT_KEY,
+      clerkWebhookSecret: env.CLERK_WEBHOOK_SECRET,
     },
     documents: {
       storage,

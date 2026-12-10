@@ -22,6 +22,11 @@ import { runMigrations } from "../../db/migrator.js";
 import type { EmbeddingProvider, LlmCompletionResponse, LlmProvider } from "../../lib/ai/types.js";
 import { checkDatabaseHealth, createDatabasePool } from "../../lib/db.js";
 import { createLogger } from "../../lib/logger.js";
+import {
+  createClerkTestKeyPair,
+  createStaticProfileResolver,
+  signClerkTestJwt,
+} from "../../test/clerk-test-helpers.js";
 import { DocumentChunkerService } from "../chunking/chunker.service.js";
 import { IndexingRepository } from "../indexing/indexing.repo.js";
 import { DocumentIndexingService } from "../indexing/indexing.service.js";
@@ -43,24 +48,13 @@ const STORAGE_SECRET_KEY = process.env.STORAGE_SECRET_ACCESS_KEY ?? "minioadmin_
 
 const RUN_DB_TESTS = process.env.RUN_DB_TESTS === "1";
 const ALLOWED_ORIGIN = "http://localhost:3000";
-const COOKIE_NAME = "virallens_session";
-const SESSION_SECRET = "stage10-lifecycle-test-session-secret-32chars";
+const TEST_PK = "pk_test_Y2xlcmsuZXhhbXBsZS5jb20k";
+const TEST_SK = "sk_test_example_secret_key";
 
 function buildDbUrl(baseUrl: string, databaseName: string): string {
   const parsed = new URL(baseUrl);
   parsed.pathname = `/${databaseName}`;
   return parsed.toString();
-}
-
-function extractSessionCookie(setCookieHeader: string[] | string | undefined): string {
-  const cookies = Array.isArray(setCookieHeader)
-    ? setCookieHeader
-    : setCookieHeader
-      ? [setCookieHeader]
-      : [];
-  const match = cookies.find((c) => c.startsWith(`${COOKIE_NAME}=`));
-  if (!match) throw new Error(`Missing ${COOKIE_NAME} cookie`);
-  return match.split(";")[0]!;
 }
 
 function createSemanticStubVector(text: string): number[] {
@@ -171,18 +165,33 @@ describe.skipIf(!RUN_DB_TESTS)(
         maxCompressionRatio: 100,
       };
 
+      const keyPair = createClerkTestKeyPair();
+      userAId = "user_2lifeAlice01";
+      const userBId = "user_2lifeBob01";
+
       app = createApp({
         corsOrigin: ALLOWED_ORIGIN,
         logger,
         checkReadiness: () => checkDatabaseHealth(testPool),
         pool: testPool,
         auth: {
-          sessionSecret: SESSION_SECRET,
-          cookieName: COOKIE_NAME,
-          sessionTtlHours: 24,
-          isProduction: false,
-          rateLimitWindowMs: 60_000,
-          rateLimitMax: 200,
+          clerkPublishableKey: TEST_PK,
+          clerkSecretKey: TEST_SK,
+          clerkJwtKey: keyPair.publicKeyPem,
+          resolveClerkProfile: createStaticProfileResolver({
+            [userAId]: {
+              id: userAId,
+              email: `life_a_${Date.now()}@example.com`,
+              emailVerified: true,
+              name: "Lifecycle Owner A",
+            },
+            [userBId]: {
+              id: userBId,
+              email: `life_b_${Date.now()}@example.com`,
+              emailVerified: true,
+              name: "Lifecycle Other B",
+            },
+          }),
         },
         documents: {
           storage,
@@ -237,28 +246,10 @@ describe.skipIf(!RUN_DB_TESTS)(
         retryBaseDelaySeconds: 0,
       });
 
-      const regA = await request(app)
-        .post("/auth/register")
-        .set("Origin", ALLOWED_ORIGIN)
-        .send({
-          name: "Lifecycle Owner A",
-          email: `life_a_${Date.now()}@example.com`,
-          password: "LifecycleUserPass!123",
-        });
-      expect(regA.status).toBe(201);
-      userACookie = extractSessionCookie(regA.headers["set-cookie"]);
-      userAId = (regA.body as { user: { id: string } }).user.id;
-
-      const regB = await request(app)
-        .post("/auth/register")
-        .set("Origin", ALLOWED_ORIGIN)
-        .send({
-          name: "Lifecycle Other B",
-          email: `life_b_${Date.now()}@example.com`,
-          password: "LifecycleUserPass!123",
-        });
-      expect(regB.status).toBe(201);
-      userBCookie = extractSessionCookie(regB.headers["set-cookie"]);
+      userACookie = `__session=${signClerkTestJwt(keyPair, { userId: userAId })}`;
+      userBCookie = `__session=${signClerkTestJwt(keyPair, { userId: userBId })}`;
+      await request(app).get("/api/auth/me").set("Cookie", userACookie).expect(200);
+      await request(app).get("/api/auth/me").set("Cookie", userBCookie).expect(200);
     });
 
     afterAll(async () => {
