@@ -1,0 +1,23 @@
+app = "virallens-worker"
+primary_region = "iad"
+
+[build]
+  dockerfile = "docker/Dockerfile.worker"
+
+[env]
+  NODE_ENV = "production"
+  LOG_LEVEL = "info"
+  WORKER_CONCURRENCY = "1"
+  WORKER_POLL_INTERVAL_MS = "2500"
+  OCR_ENABLED = "true"
+  STORAGE_PROVIDER = "s3"
+  STORAGE_FORCE_PATH_STYLE = "true"
+  AI_PROVIDER = "gemini"
+  LLM_MODEL = "gemini-2.5-flash"
+  EMBEDDING_PROVIDER = "gemini"
+  EMBEDDING_MODEL = "gemini-embedding-001"
+  EMBEDDING_DIMENSIONS = "1536"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

@@ -21,7 +21,9 @@
     "test": "pnpm -r --if-present test",
     "test:e2e": "node e2e/stage9-citation-viewer.mjs && node e2e/stage10-lifecycle.mjs && node e2e/stage11-full-journey.mjs",
     "db:migrate": "pnpm --filter @virallens/api db:migrate",
+    "db:migrate:prod": "pnpm --filter @virallens/api db:migrate:prod",
     "db:status": "pnpm --filter @virallens/api db:status",
+    "db:status:prod": "pnpm --filter @virallens/api db:status:prod",
     "infra:up": "docker compose up -d",
     "infra:down": "docker compose down"
   },

@@ -1,0 +1,40 @@
+app = "virallens-api"
+primary_region = "iad"
+
+[build]
+  dockerfile = "docker/Dockerfile.api"
+
+[deploy]
+  release_command = "node apps/api/dist/db/migrate.js up"
+
+[env]
+  NODE_ENV = "production"
+  LOG_LEVEL = "info"
+  API_PORT = "4000"
+  TRUST_PROXY = "1"
+  STORAGE_PROVIDER = "s3"
+  STORAGE_FORCE_PATH_STYLE = "true"
+  AI_PROVIDER = "gemini"
+  LLM_MODEL = "gemini-2.5-flash"
+  EMBEDDING_PROVIDER = "gemini"
+  EMBEDDING_MODEL = "gemini-embedding-001"
+  EMBEDDING_DIMENSIONS = "1536"
+
+[http_service]
+  internal_port = 4000
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "15s"
+    method = "GET"
+    path = "/ready"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

@@ -1,0 +1,16 @@
+.git
+.github
+node_modules
+**/node_modules
+**/.next
+**/dist
+.env
+.env.*
+!.env.example
+docs
+e2e
+playwright-report
+test-results
+**/*.test.ts
+**/*.test.tsx
+*.log

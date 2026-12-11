@@ -36,6 +36,13 @@ describe("health endpoints & env validation", () => {
       status: "ok",
       checks: { postgres: "up", pgvector: "up" },
     });
+
+    const aliasRes = await request(app).get("/ready");
+    expect(aliasRes.status).toBe(200);
+    expect(aliasRes.body).toMatchObject({
+      status: "ok",
+      checks: { postgres: "up", pgvector: "up" },
+    });
   });
 
   it("returns 503 on GET /health/ready when database is down", async () => {

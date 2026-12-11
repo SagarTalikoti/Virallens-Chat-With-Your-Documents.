@@ -10,7 +10,9 @@
     "start": "node dist/server.js",
     "start:worker": "node dist/worker.js",
     "db:migrate": "tsx src/db/migrate.ts up",
+    "db:migrate:prod": "node dist/db/migrate.js up",
     "db:status": "tsx src/db/migrate.ts status",
+    "db:status:prod": "node dist/db/migrate.js status",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint src",
     "test": "vitest run"

@@ -147,7 +147,9 @@ export function createApp(options: CreateAppOptions): Express {
   });
   app.use("/api", globalLimiter);
 
-  app.use("/health", createHealthRouter({ checkReadiness: options.checkReadiness }));
+  const healthRouter = createHealthRouter({ checkReadiness: options.checkReadiness });
+  app.use("/health", healthRouter);
+  app.use(healthRouter);
 
   app.use(createCsrfOriginMiddleware(allowedOrigins));
 

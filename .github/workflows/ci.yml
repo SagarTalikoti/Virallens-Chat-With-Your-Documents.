@@ -1,0 +1,93 @@
+name: ViralLens CI
+
+on:
+  push:
+    branches: [main, "stage*"]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality-and-tests:
+    name: Static Checks, Build & Integration Suite
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: virallens
+          POSTGRES_PASSWORD: virallens_dev_password
+          POSTGRES_DB: virallens
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd="pg_isready -U virallens -d virallens"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+      s3:
+        image: rustfs/rustfs:latest
+        env:
+          RUSTFS_VOLUMES: /data
+          RUSTFS_ADDRESS: 0.0.0.0:9000
+          RUSTFS_ACCESS_KEY: minioadmin
+          RUSTFS_SECRET_KEY: minioadmin_dev_password
+        ports:
+          - 9000:9000
+
+    env:
+      DATABASE_URL: postgresql://virallens:virallens_dev_password@127.0.0.1:5433/virallens
+      STORAGE_ENDPOINT: http://127.0.0.1:9000
+      STORAGE_REGION: us-east-1
+      STORAGE_BUCKET: virallens-private
+      STORAGE_ACCESS_KEY_ID: minioadmin
+      STORAGE_SECRET_ACCESS_KEY: minioadmin_dev_password
+      STORAGE_FORCE_PATH_STYLE: "true"
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_Y2xlcmsuZXhhbXBsZS5jb20k
+      CLERK_SECRET_KEY: sk_test_ci_placeholder_key
+      AI_PROVIDER: gemini
+      EMBEDDING_PROVIDER: gemini
+      EMBEDDING_MODEL: gemini-embedding-001
+      EMBEDDING_DIMENSIONS: "1536"
+      LLM_MODEL: gemini-2.5-flash
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check formatting
+        run: pnpm format:check
+
+      - name: TypeScript check
+        run: pnpm typecheck
+
+      - name: ESLint
+        run: pnpm lint
+
+      - name: Build packages and applications
+        run: pnpm build
+
+      - name: Run database migrations
+        run: pnpm db:migrate
+
+      - name: Run unit and PostgreSQL + pgvector integration tests
+        env:
+          RUN_DB_TESTS: "1"
+        run: pnpm test
