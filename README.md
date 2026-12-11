@@ -192,6 +192,7 @@ ViralLens uses **Clerk** (`@clerk/nextjs` on Next.js App Router and `@clerk/expr
 1. Create or open your application in the Clerk Dashboard and copy your **Publishable Key** and **Secret Key**.
 2. Set `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, and (if enabling Clerk webhooks) `CLERK_WEBHOOK_SECRET` in `.env` (never commit `.env`).
 3. Enable your preferred sign-in methods in the Clerk Dashboard (Email/Password, Email OTP, OAuth, etc.), and configure the webhook endpoint `/api/webhooks/clerk` subscribed to `user.created`, `user.updated`, and `user.deleted` if you want background Clerk profile/deletion sync.
+4. For production on `https://virallense.vercel.app`, configure live `pk_live_...` / `sk_live_...` keys on Vercel, set `CORS_ORIGIN=https://virallense.vercel.app` on the Express API, and point Clerk's app-origin proxy to `https://virallense.vercel.app/__clerk` (no `vercel.app` DNS records required; `apps/web/src/middleware.ts` includes `/__clerk/:path*`).
 
 ---
 
