@@ -1,16 +1,21 @@
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
+import { BackendWakeNotice } from "@/components/backend-wake-notice";
 import { DocumentWorkspace } from "@/components/document-workspace";
-import { getServerSessionUser } from "@/lib/server-auth";
+import { getServerSessionUserResult } from "@/lib/server-auth";
 import { getServerDeletionJobs, getServerDocuments } from "@/lib/server-documents";
 
 export const dynamic = "force-dynamic";
 
 export default async function DocumentsPage() {
-  const user = await getServerSessionUser();
-  if (!user) {
+  const session = await getServerSessionUserResult();
+  if (session.status === "unauthenticated") {
     redirect("/sign-in");
   }
+  if (session.status === "waking") {
+    return <BackendWakeNotice detail={session.reason} />;
+  }
+  const user = session.user;
 
   const [initialDocuments, initialDeletionJobs] = await Promise.all([
     getServerDocuments(),

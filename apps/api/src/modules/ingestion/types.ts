@@ -82,6 +82,7 @@ export interface OcrProvider {
     text: string;
     confidence?: number;
   }>;
+  releaseIdle?(): Promise<void>;
   terminate?(): Promise<void>;
 }
 

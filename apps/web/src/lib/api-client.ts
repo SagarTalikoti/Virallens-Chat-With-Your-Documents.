@@ -118,13 +118,40 @@ async function apiJsonRequest<T>(
     headers["Content-Type"] = "application/json";
   }
 
-  const res = await fetch(`${resolveApiBaseUrl()}${path}`, {
-    method: options.method ?? "GET",
-    credentials: "include",
-    cache: "no-store",
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-  });
+  const method = options.method ?? "GET";
+  const maxAttempts = method === "GET" ? 3 : 1;
+  let res: Response | null = null;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      res = await fetch(`${resolveApiBaseUrl()}${path}`, {
+        method,
+        credentials: "include",
+        cache: "no-store",
+        headers,
+        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      });
+      if (
+        method === "GET" &&
+        (res.status === 502 || res.status === 503 || res.status === 504) &&
+        attempt < maxAttempts - 1
+      ) {
+        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+        continue;
+      }
+      break;
+    } catch (err) {
+      if (method === "GET" && attempt < maxAttempts - 1) {
+        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  if (!res) {
+    throw new ApiRequestError(503, "BACKEND_UNAVAILABLE", "Backend service unavailable.");
+  }
 
   if (!res.ok) {
     throw await parseErrorResponse(res);

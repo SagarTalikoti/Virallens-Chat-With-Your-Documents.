@@ -199,24 +199,29 @@ export class PdfExtractor implements FormatExtractor {
 
       for (let pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
         const page = await pdfDoc.getPage(pageNumber);
-        const textContent = (await page.getTextContent()) as { items: unknown[] };
+        let extracted: ReturnType<typeof extractPageTextAndTables>;
+        try {
+          const textContent = (await page.getTextContent()) as { items: unknown[] };
 
-        const spans: PositionedSpan[] = [];
-        for (const rawItem of textContent.items) {
-          if (typeof rawItem !== "object" || rawItem === null) continue;
-          const item = rawItem as { str?: unknown; width?: unknown; transform?: unknown };
-          if (typeof item.str !== "string" || !Array.isArray(item.transform)) continue;
-          const transform = item.transform as number[];
-          spans.push({
-            x: typeof transform[4] === "number" ? transform[4] : 0,
-            y: typeof transform[5] === "number" ? transform[5] : 0,
-            width: typeof item.width === "number" ? item.width : 0,
-            text: item.str,
-          });
+          const spans: PositionedSpan[] = [];
+          for (const rawItem of textContent.items) {
+            if (typeof rawItem !== "object" || rawItem === null) continue;
+            const item = rawItem as { str?: unknown; width?: unknown; transform?: unknown };
+            if (typeof item.str !== "string" || !Array.isArray(item.transform)) continue;
+            const transform = item.transform as number[];
+            spans.push({
+              x: typeof transform[4] === "number" ? transform[4] : 0,
+              y: typeof transform[5] === "number" ? transform[5] : 0,
+              width: typeof item.width === "number" ? item.width : 0,
+              text: item.str,
+            });
+          }
+
+          const lines = groupSpansIntoLines(spans);
+          extracted = extractPageTextAndTables(lines, pageNumber);
+        } finally {
+          page.cleanup?.();
         }
-
-        const lines = groupSpansIntoLines(spans);
-        const extracted = extractPageTextAndTables(lines, pageNumber);
         const nonWsCount = extracted.text.replace(/\s+/g, "").length;
         totalNonWhitespace += nonWsCount;
         if (nonWsCount >= 20) {
@@ -254,7 +259,12 @@ export class PdfExtractor implements FormatExtractor {
           const ocrUnits: ExtractedUnit[] = [];
           for (let pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
             const page = await pdfDoc.getPage(pageNumber);
-            const pngBuf = await this.rasterizer(page);
+            let pngBuf: Buffer | null = null;
+            try {
+              pngBuf = await this.rasterizer(page);
+            } finally {
+              page.cleanup?.();
+            }
             if (!pngBuf) continue;
             const ocrRes = await this.ocrProvider.recognizeImage(pngBuf, "image/png");
             const cleaned = normalizeLineText(ocrRes.text);

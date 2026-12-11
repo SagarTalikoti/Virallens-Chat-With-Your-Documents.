@@ -30,7 +30,7 @@ async function fetchAuthedJson<T>(
         Authorization: `Bearer ${token}`,
       },
       cache: "no-store",
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(20_000),
     });
     if (!res.ok) {
       return null;

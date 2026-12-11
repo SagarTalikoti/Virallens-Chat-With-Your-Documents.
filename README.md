@@ -181,8 +181,9 @@ Virallens/
 ├── packages/
 │   └── shared/              # Shared Zod schemas, format specs & TypeScript contracts
 ├── docker/
-│   ├── Dockerfile.api       # Express API container (runs against root build context)
-│   └── Dockerfile.worker    # Persistent background worker container (runs against root build context)
+│   ├── Dockerfile.api       # Standalone Express API container (root build context)
+│   ├── Dockerfile.worker    # Standalone background worker container (root build context)
+│   └── Dockerfile.render    # Supervised Render Free combined API + worker container
 ├── docs/                    # Architecture, QA/security audit, evaluation & deployment docs
 ├── e2e/                     # Playwright end-to-end journey specs
 ├── .agents/                 # Project Agent Skills
@@ -247,20 +248,10 @@ Deploy **only** `@virallens/web` to Vercel (never the Express API or background 
   - `CLERK_SECRET_KEY` (`sk_live_...` in Vercel production; server-only, never `NEXT_PUBLIC_`)
   - `NEXT_PUBLIC_CLERK_SIGN_IN_URL`, `NEXT_PUBLIC_CLERK_SIGN_UP_URL`, `NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL`, `NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL`
 
-### Render (Express API + Background Worker — `render.yaml`)
+### Render Paid Blueprint (`render.yaml`) vs Zero-Cost Render Free Docker (`docker/Dockerfile.render`)
 
-`render.yaml` defines two Docker services built from repository root (`.`):
-
-1. **`virallens-api`** (`type: web`, `./docker/Dockerfile.api`, `healthCheckPath: /ready`, `preDeployCommand: node apps/api/dist/db/migrate.js up`)
-   - Binds automatically to Render's injected `PORT` (falling back to `API_PORT` / `4000` locally)
-   - Security headers enabled (`TRUST_PROXY=1` behind Render's TLS proxy)
-2. **`virallens-worker`** (`type: worker`, `./docker/Dockerfile.worker`)
-   - Runs `node apps/api/dist/worker.js` persistently for ingestion, OCR, indexing, and durable storage cleanup
-
-- **Required Backend/Worker Environment Variable Names**:
-  - Core & Auth: `NODE_ENV`, `LOG_LEVEL`, `TRUST_PROXY`, `CORS_ORIGIN`, `DATABASE_URL`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `CLERK_JWT_KEY`, `CLERK_WEBHOOK_SECRET`
-  - Private Object Storage (Backblaze B2 / S3): `STORAGE_PROVIDER`, `STORAGE_ENDPOINT`, `STORAGE_REGION`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY_ID`, `STORAGE_SECRET_ACCESS_KEY`, `STORAGE_FORCE_PATH_STYLE`
-  - AI Providers: `AI_PROVIDER`, `LLM_MODEL`, `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS`, and provider secret (`GEMINI_API_KEY` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`)
+- **`render.yaml` (Starter `$14/mo` split services)**: Defines two separate services (`virallens-api` + `virallens-worker` using `type: worker`). Because Render Free does **not** allow `type: worker` and Render Blueprints frequently prompt for a credit card, use **Manual Web Service (`Free`) + `docker/Dockerfile.render`** for ₹0 / no-card deployment.
+- **`docker/Dockerfile.render` (Zero-Cost Supervised Combined Container)**: Launches `apps/api/dist/combined.js` (`ProcessSupervisor`), which optionally runs advisory-locked migrations on boot (`RUN_MIGRATIONS_ON_START=true`), enforces V8 heap bounds (`API_MAX_OLD_SPACE_MB=160`, `WORKER_MAX_OLD_SPACE_MB=220`), supervises singleton `dist/server.js` + `dist/worker.js`, wakes the worker immediately via Node IPC on uploads/deletions, backs off idle database polls (`WORKER_MAX_IDLE_POLL_MS=60000`), and frees Tesseract WASM memory after idle (`OCR_WORKER_IDLE_MS=15000`).
 
 ---
 
@@ -435,3 +426,135 @@ ViralLens uses a persistent, responsive Next.js App Router shell (`AppShell`) wi
 - **`/documents` (Document Library & Upload)**: Drag-and-drop and multi-file upload queue with per-file progress and client/server validation, live worker polling, search + category + processing-stage filters, active vs. historical replacement status indicators, expandable version history drawers, retry actions, safe deletion confirmation dialog, and durable cleanup queue monitor.
 - **`/workspace` (Chat & Evidence Workspace)**: Desktop three-region split layout (Left: multi-format PDF/document viewer; Center: persisted conversation thread with multi-document scope filtering, `Enter` to send / `Shift+Enter` for newline, insufficient-evidence alerts, and prompt-injection warnings; Right: DB-verified Citation Evidence inspector showing exact location, excerpt, relevance score, and full retrieved chunk context) with responsive mobile tab switching.
 - **`/settings` (Account & Profile)**: Embeds Clerk's `<UserProfile />` for managing email, password, connected OAuth providers (Google/GitHub), and active sessions, plus ViralLens account deletion (`DELETE /api/auth/account`) that purges all documents, embeddings, conversations, and private storage objects.
+
+---
+
+## Zero-Cost Public Deployment Guide (Vercel + Render Free + Neon + B2 + Clerk + Gemini)
+
+### 1. Architecture Overview
+
+- **Vercel Hobby (`apps/web`)**: Hosts Next.js 15 App Router, static assets, Clerk middleware + `/__clerk/:path*` proxy, and cold-start wake handling (`BackendWakeNotice`).
+- **Render Free Web Service (`docker/Dockerfile.render`)**: Runs `node apps/api/dist/combined.js`, supervising Express (`dist/server.js`) and the ingestion/OCR/indexing/deletion worker (`dist/worker.js`) inside one container (`0.0.0.0:$PORT`).
+- **Neon Free (`pgvector`)**: Managed PostgreSQL 16 (`1 GB`, `100 CU-hrs/mo`), connected over TLS (`?sslmode=require`).
+- **Backblaze B2 Private Bucket**: S3-compatible private storage (`10 GB` free); documents are never publicly readable.
+- **Clerk Free**: Production authentication (`<=50,000 MRU`).
+- **Google AI Studio Free Tier**: `gemini-2.5-flash` LLM + `gemini-embedding-001` (`1536` dims).
+
+### 2. Free-Tier Limitations & Resource Constraints
+
+- **Render Free Web Service (`$0`, no card via manual Dashboard Web Service)**: `512 MB` RAM (no swap), ~`0.1` shared vCPU, `750` free instance hours/month, **sleeps after 15 min idle** (~`50–60s` cold start), ephemeral `/tmp` filesystem.
+- **Neon Free (`$0`, no card)**: `1 GB` DB storage, `100 CU-hrs/mo`, scales to zero after `5 min` idle (`~0.5–1.5s` first-query wake).
+- **Backblaze B2 (`$0`, no card for private buckets)**: `10 GB` free storage, free API transactions, free egress up to `3×` monthly stored bytes.
+- **Vercel Hobby (`$0`, no card)**: Strictly **non-commercial / personal** use, `100 GB` Fast Data Transfer/mo, `4.5 MB` serverless payload cap (avoided here because uploads go directly to Render API).
+- **Clerk Free (`$0`, no card)**: `50,000` Monthly Retained Users (MRUs).
+- **Google Gemini Free Tier (`$0`, no card)**: Strict RPM/RPD caps and `500k` embedding TPM; inputs/outputs on AI Studio Free Tier are subject to Google's free-tier product-improvement review terms.
+- _Zero-cost operation depends on current provider free tiers and is not guaranteed indefinitely if traffic/storage exceeds quotas or providers change terms._
+
+### 3. Prerequisites & Deployment Order
+
+Create and configure external accounts in this order (no credit card required):
+
+1. **Neon** -> Copy pooled/direct TLS `DATABASE_URL` (`?sslmode=require`).
+2. **Backblaze B2** -> Create a **Private** bucket + bucket-restricted Application Key (`readFiles`, `writeFiles`, `deleteFiles`, `listBuckets`).
+3. **Google AI Studio** -> Create `GEMINI_API_KEY`.
+4. **Clerk** -> Create a **Production** instance (enable Email/Password, Email OTP, Google OAuth with custom Google Cloud OAuth Client ID/Secret).
+5. **Render Free Web Service** -> Deploy `docker/Dockerfile.render` first to obtain `https://<render-app>.onrender.com`.
+6. **Vercel Hobby** -> Deploy `apps/web` pointing to the Render API URL, then align Clerk `/__clerk` proxy (`https://<vercel-domain>/__clerk`) and `CORS_ORIGIN`.
+
+### 4. Exact Service Setup Steps
+
+#### Neon Setup
+
+1. Create a Neon PostgreSQL project in US East (`aws-us-east-1`, near Render Virginia if selected).
+2. Enable `pgvector` (migrations run `CREATE EXTENSION IF NOT EXISTS vector;` automatically).
+3. Save the TLS connection string (`postgresql://...?sslmode=require`).
+
+#### Backblaze B2 Setup
+
+1. Create a **Private** bucket (Public Access disabled).
+2. Copy the S3 Endpoint (e.g., `https://s3.us-east-005.backblazeb2.com`) and Region (`us-east-005`).
+3. Create a bucket-restricted App Key -> record `keyID` (`STORAGE_ACCESS_KEY_ID`) and `applicationKey` (`STORAGE_SECRET_ACCESS_KEY`).
+
+#### Render Free Setup (Manual Web Service — No Blueprint Card Prompt)
+
+1. In Render Dashboard, click **New -> Web Service** (do **not** use Blueprints if avoiding card prompts).
+2. Connect GitHub repository `SagarTalikoti/Virallens-Chat-With-Your-Documents.`, branch **`main`**, **Root Directory** left blank (repo root).
+3. Language: **Docker** | Dockerfile Path: **`./docker/Dockerfile.render`** | Instance Type: **Free ($0/mo)**.
+4. Health Check Path: **`/ready`**.
+5. Set all Render environment variables from Section 5 below (notably `RUN_MIGRATIONS_ON_START=true`, `TRUST_PROXY=1`, `WORKER_CONCURRENCY=1`, `OCR_WORKER_IDLE_MS=15000`, `WORKER_MAX_IDLE_POLL_MS=60000`).
+6. First deploy `https://<render-app>.onrender.com`, wait for migrations + `/ready` HTTP `200`, then test `/health/live` and `/ready`.
+
+#### Vercel Setup
+
+1. Import repository in Vercel Dashboard with **Root Directory** = `apps/web`, Framework = **Next.js**.
+2. `apps/web/vercel.json` supplies the monorepo Install Command, Build Command, and `.next` Output Directory.
+3. Add all Vercel environment variables from Section 5 (point `NEXT_PUBLIC_API_URL` and `API_INTERNAL_URL` to `https://<render-app>.onrender.com`), then deploy.
+4. Copy the live Vercel origin into Render's `CORS_ORIGIN` (`https://virallense.vercel.app`) and redeploy Render if changed.
+
+#### Clerk Production Setup
+
+1. In Clerk Production Dashboard -> **Domains / Proxy**, configure app-origin proxy `https://<vercel-domain>/__clerk` (do **not** add DNS records for `*.vercel.app`).
+2. Under **SSO Connections**, enable Google OAuth with custom credentials (paste Clerk's Authorized Redirect URI into Google Cloud Console).
+3. Copy `pk_live_...` and `sk_live_...` into both Vercel and Render.
+
+### 5. Complete Environment Variable Table
+
+| Variable                                          | Consuming Service   | Required                | Where Obtained                                        | Scope                    |
+| :------------------------------------------------ | :------------------ | :---------------------- | :---------------------------------------------------- | :----------------------- |
+| `NODE_ENV`                                        | Render (`apps/api`) | Required                | Set `production`                                      | Server-only              |
+| `LOG_LEVEL`                                       | Render (`apps/api`) | Optional (`info`)       | Config (`info` recommended)                           | Server-only              |
+| `PORT`                                            | Render (`apps/api`) | Platform-injected       | Injected automatically by Render (`10000`)            | Server-only              |
+| `TRUST_PROXY`                                     | Render (`apps/api`) | Required (`1`)          | Set `1` behind Render TLS proxy                       | Server-only              |
+| `CORS_ORIGIN`                                     | Render (`apps/api`) | Required                | Exact Vercel origin (`https://virallense.vercel.app`) | Server-only              |
+| `DATABASE_URL`                                    | Render (`apps/api`) | Required                | Neon Dashboard (`?sslmode=require`)                   | Server-only              |
+| `PG_POOL_MAX`                                     | Render (`apps/api`) | Optional (`5`)          | Set `5` on Neon Free combined host                    | Server-only              |
+| `RUN_MIGRATIONS_ON_START`                         | Render (`apps/api`) | Required (`true`)       | Enables advisory-locked startup migrations            | Server-only              |
+| `API_MAX_OLD_SPACE_MB`                            | Render (`apps/api`) | Optional (`160`)        | API child `--max-old-space-size` cap                  | Server-only              |
+| `WORKER_MAX_OLD_SPACE_MB`                         | Render (`apps/api`) | Optional (`220`)        | Worker child `--max-old-space-size` cap               | Server-only              |
+| `WORKER_CONCURRENCY`                              | Render (`apps/api`) | Required (`1`)          | Keep `1` inside `512 MB` Render Free RAM              | Server-only              |
+| `WORKER_POLL_INTERVAL_MS`                         | Render (`apps/api`) | Optional (`2500`)       | Base poll interval while active                       | Server-only              |
+| `WORKER_MAX_IDLE_POLL_MS`                         | Render (`apps/api`) | Optional (`60000`)      | Max idle backoff before wake/next poll                | Server-only              |
+| `OCR_ENABLED`                                     | Render (`apps/api`) | Optional (`true`)       | Set `true` (or `false` to disable OCR RAM spikes)     | Server-only              |
+| `OCR_WORKER_IDLE_MS`                              | Render (`apps/api`) | Optional (`15000`)      | Terminates idle Tesseract WASM worker after delay     | Server-only              |
+| `MAX_UPLOAD_MB`                                   | Render (`apps/api`) | Optional (`15`–`25`)    | Keep `15`–`25` MB on 512 MB Render Free               | Server-only              |
+| `STORAGE_PROVIDER`                                | Render (`apps/api`) | Required (`s3`)         | Set `s3`                                              | Server-only              |
+| `STORAGE_ENDPOINT`                                | Render (`apps/api`) | Required                | Backblaze B2 bucket S3 endpoint                       | Server-only              |
+| `STORAGE_REGION`                                  | Render (`apps/api`) | Required                | B2 region (e.g., `us-east-005`)                       | Server-only              |
+| `STORAGE_BUCKET`                                  | Render (`apps/api`) | Required                | Private B2 bucket name                                | Server-only              |
+| `STORAGE_ACCESS_KEY_ID`                           | Render (`apps/api`) | Required                | Backblaze B2 Application Key ID                       | Server-only              |
+| `STORAGE_SECRET_ACCESS_KEY`                       | Render (`apps/api`) | Required                | Backblaze B2 Application Key secret                   | **Secret (Server-only)** |
+| `SIGNED_URL_TTL_SECONDS`                          | Render (`apps/api`) | Optional (`300`)        | Short-lived download TTL                              | Server-only              |
+| `AI_PROVIDER` / `EMBEDDING_PROVIDER`              | Render (`apps/api`) | Required (`gemini`)     | Set `gemini`                                          | Server-only              |
+| `LLM_MODEL` / `EMBEDDING_MODEL`                   | Render (`apps/api`) | Required                | `gemini-2.5-flash` / `gemini-embedding-001`           | Server-only              |
+| `EMBEDDING_DIMENSIONS`                            | Render (`apps/api`) | Required (`1536`)       | Must match `vector(1536)` schema                      | Server-only              |
+| `GEMINI_API_KEY`                                  | Render (`apps/api`) | Required                | Google AI Studio                                      | **Secret (Server-only)** |
+| `NEXT_PUBLIC_APP_NAME`                            | Vercel (`apps/web`) | Optional (`ViralLens`)  | App title                                             | Browser-visible          |
+| `NEXT_PUBLIC_API_URL`                             | Vercel (`apps/web`) | Required                | `https://<render-app>.onrender.com` (never localhost) | Browser-visible          |
+| `API_INTERNAL_URL`                                | Vercel (`apps/web`) | Optional                | Same HTTPS Render API URL for SSR                     | Server-only              |
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`               | Vercel + Render     | Required                | Clerk Production `pk_live_...`                        | Browser-visible          |
+| `CLERK_SECRET_KEY`                                | Vercel + Render     | Required                | Clerk Production `sk_live_...`                        | **Secret (Server-only)** |
+| `CLERK_JWT_KEY`                                   | Vercel + Render     | Optional                | Clerk PEM verification key                            | Server-only              |
+| `CLERK_WEBHOOK_SECRET`                            | Render (`apps/api`) | Optional                | Clerk Webhook signing secret (`whsec_...`)            | **Secret (Server-only)** |
+| `NEXT_PUBLIC_CLERK_SIGN_IN_URL`                   | Vercel (`apps/web`) | Required (`/sign-in`)   | Route path                                            | Browser-visible          |
+| `NEXT_PUBLIC_CLERK_SIGN_UP_URL`                   | Vercel (`apps/web`) | Required (`/sign-up`)   | Route path                                            | Browser-visible          |
+| `NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL` | Vercel (`apps/web`) | Optional (`/dashboard`) | Route path                                            | Browser-visible          |
+| `NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL` | Vercel (`apps/web`) | Optional (`/dashboard`) | Route path                                            | Browser-only redirect    |
+
+### 6. Migrations, Health Checks & Troubleshooting
+
+- **Migrations**: With `RUN_MIGRATIONS_ON_START=true`, `combined.js` runs `ensureDatabaseMigratedOnStart()` under `pg_advisory_lock` before booting API/worker, aborting startup on failure. Or run manually via `DATABASE_URL="..." pnpm --filter @virallens/api build && DATABASE_URL="..." pnpm db:migrate:prod`.
+- **Health Checks**:
+  - `GET https://<render-app>.onrender.com/health/live` -> `200 { status: "ok" }`
+  - `GET https://<render-app>.onrender.com/ready` (or `/health/ready`) -> `200 { status: "ok", checks: { postgres: "up", pgvector: "up" } }` (`503` if DB unreachable)
+- **Troubleshooting**:
+  - _First request hangs or shows "Waking document service"_: Normal Render Free spin-down recovery (~30–60s). Wait for auto-refresh or click **Retry now**.
+  - _Worker OOM (`exit 137` / `SIGKILL`) on large scanned PDFs_: `512 MB` hard container cap exceeded during `@napi-rs/canvas` + Tesseract WASM OCR. Confirm `WORKER_CONCURRENCY=1`, `API_MAX_OLD_SPACE_MB=160`, `WORKER_MAX_OLD_SPACE_MB=220`, `OCR_WORKER_IDLE_MS=15000`, or set `OCR_ENABLED=false` if hosting only text PDFs.
+  - _429 from Gemini during embedding batches_: Free Tier RPM/TPM quota exceeded; lower `EMBEDDING_BATCH_SIZE` (e.g., `16`) and retry version.
+  - _CORS / `CSRF_ORIGIN_MISMATCH`_: Verify Render `CORS_ORIGIN` matches the exact Vercel `https://` origin with no trailing slash.
+
+### 7. Evaluator Testing Flow (Zero Evaluator API Keys Needed)
+
+1. Open the deployed Vercel URL (`https://<vercel-domain>`) and sign up via Email/Password, Email OTP, or Google OAuth.
+2. Upload a text PDF (plus optionally DOCX, CSV, or small scanned PDF/image). No client API keys are required—keys stay server-side on Render.
+3. Observe status transitions (`uploaded -> extracting -> chunking -> embedding -> ready`) and ask natural-language questions in `/workspace`.
+4. Click numbered inline citations `[1]` to verify exact page/row/line navigation, test an unanswerable question to confirm honest insufficient-evidence refusal, upload a v2 replacement, and test permanent deletion.

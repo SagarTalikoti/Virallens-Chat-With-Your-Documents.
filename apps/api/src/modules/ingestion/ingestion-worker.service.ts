@@ -12,6 +12,7 @@ export interface IngestionWorkerConfig {
   limits: ExtractionLimits;
   indexingRepo?: IndexingRepository;
   indexingService?: DocumentIndexingService;
+  onAfterExtraction?: () => Promise<void> | void;
 }
 
 function isTransientStorageError(err: unknown): boolean {
@@ -80,69 +81,82 @@ export class IngestionWorkerService {
 
     try {
       if (stage === "extraction") {
-        if (job.fileSizeBytes > this.config.limits.maxFileSizeBytes) {
-          throw new ExtractionError(
-            "FILE_SIZE_LIMIT_EXCEEDED",
-            "Stored file exceeds maximum extraction size limit."
-          );
-        }
-
-        const extractor = this.registry.resolve(job.detectedFormat);
-        if (!extractor) {
-          throw unsupportedFormatError(job.detectedFormat);
-        }
-
-        let storedObject;
         try {
-          storedObject = await this.storage.getObjectStream(job.storageKey);
-        } catch (storageErr) {
-          throw new ExtractionError(
-            "STORAGE_READ_ERROR",
-            `Unable to read file from private storage: ${
-              storageErr instanceof Error ? storageErr.message : "unknown error"
-            }`,
-            { retryable: isTransientStorageError(storageErr) }
+          if (job.fileSizeBytes > this.config.limits.maxFileSizeBytes) {
+            throw new ExtractionError(
+              "FILE_SIZE_LIMIT_EXCEEDED",
+              "Stored file exceeds maximum extraction size limit."
+            );
+          }
+
+          const extractor = this.registry.resolve(job.detectedFormat);
+          if (!extractor) {
+            throw unsupportedFormatError(job.detectedFormat);
+          }
+
+          let storedObject;
+          try {
+            storedObject = await this.storage.getObjectStream(job.storageKey);
+          } catch (storageErr) {
+            throw new ExtractionError(
+              "STORAGE_READ_ERROR",
+              `Unable to read file from private storage: ${
+                storageErr instanceof Error ? storageErr.message : "unknown error"
+              }`,
+              { retryable: isTransientStorageError(storageErr) }
+            );
+          }
+
+          const result = await extractor.extract({
+            stream: storedObject.stream,
+            fileSizeBytes: job.fileSizeBytes,
+            detectedFormat: job.detectedFormat,
+            fileExtension: job.fileExtension,
+            originalFilename: job.originalFilename,
+            limits: this.config.limits,
+          });
+
+          const totalChars = result.units.reduce((sum, u) => sum + u.content.length, 0);
+          if (totalChars > this.config.limits.maxExtractedChars) {
+            throw new ExtractionError(
+              "EXTRACTION_CHAR_LIMIT_EXCEEDED",
+              `Extracted text (${totalChars} chars) exceeds maximum allowed limit of ${this.config.limits.maxExtractedChars}.`
+            );
+          }
+
+          const persistOutcome = await this.repo.markExtractionSuccess({
+            jobId: job.jobId,
+            documentId: job.documentId,
+            versionId: job.versionId,
+            userId: job.userId,
+            result,
+            completeJob: !hasIndexing,
+          });
+
+          this.logger.info(
+            {
+              ...logCtx,
+              unitCount: result.units.length,
+              ocrUsed: result.ocrUsed,
+              warningCount: result.warnings.length,
+            },
+            "Document extraction completed and persisted"
           );
-        }
 
-        const result = await extractor.extract({
-          stream: storedObject.stream,
-          fileSizeBytes: job.fileSizeBytes,
-          detectedFormat: job.detectedFormat,
-          fileExtension: job.fileExtension,
-          originalFilename: job.originalFilename,
-          limits: this.config.limits,
-        });
-
-        const totalChars = result.units.reduce((sum, u) => sum + u.content.length, 0);
-        if (totalChars > this.config.limits.maxExtractedChars) {
-          throw new ExtractionError(
-            "EXTRACTION_CHAR_LIMIT_EXCEEDED",
-            `Extracted text (${totalChars} chars) exceeds maximum allowed limit of ${this.config.limits.maxExtractedChars}.`
-          );
-        }
-
-        const persistOutcome = await this.repo.markExtractionSuccess({
-          jobId: job.jobId,
-          documentId: job.documentId,
-          versionId: job.versionId,
-          userId: job.userId,
-          result,
-          completeJob: !hasIndexing,
-        });
-
-        this.logger.info(
-          {
-            ...logCtx,
-            unitCount: result.units.length,
-            ocrUsed: result.ocrUsed,
-            warningCount: result.warnings.length,
-          },
-          "Document extraction completed and persisted"
-        );
-
-        if (persistOutcome.skippedDeleted) {
-          return true;
+          if (persistOutcome.skippedDeleted) {
+            return true;
+          }
+        } finally {
+          if (this.config.onAfterExtraction) {
+            try {
+              await this.config.onAfterExtraction();
+            } catch (cleanupErr) {
+              this.logger.warn(
+                { ...logCtx, err: cleanupErr },
+                "Post-extraction OCR cleanup failed"
+              );
+            }
+          }
         }
       }
 

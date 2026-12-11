@@ -67,12 +67,20 @@ const EnvSchema = z
       .enum(["true", "false"])
       .default("true")
       .transform((val) => val === "true"),
+    OCR_WORKER_IDLE_MS: z.coerce.number().int().min(0).max(600_000).default(15_000),
     MAX_ARCHIVE_UNCOMPRESSED_MB: z.coerce.number().int().min(1).max(500).default(100),
     MAX_ARCHIVE_ENTRIES: z.coerce.number().int().min(10).max(20000).default(2000),
     MAX_ARCHIVE_COMPRESSION_RATIO: z.coerce.number().int().min(10).max(1000).default(100),
     UPLOAD_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(1000).default(30),
     WORKER_POLL_INTERVAL_MS: z.coerce.number().int().min(250).max(60000).default(2000),
+    WORKER_MAX_IDLE_POLL_MS: z.coerce.number().int().min(250).max(600_000).default(60_000),
     WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(2),
+    RUN_MIGRATIONS_ON_START: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((val) => val === "true"),
+    API_MAX_OLD_SPACE_MB: z.coerce.number().int().min(64).max(2048).default(160),
+    WORKER_MAX_OLD_SPACE_MB: z.coerce.number().int().min(64).max(2048).default(220),
 
     CHUNK_TARGET_TOKENS: z.coerce.number().int().min(100).max(2000).default(450),
     CHUNK_MAX_TOKENS: z.coerce.number().int().min(150).max(4000).default(600),

@@ -39,6 +39,16 @@ export interface DocumentsRouterDeps {
   uploadRateLimitMax: number;
 }
 
+function notifyJobEnqueued(): void {
+  if (typeof process.send === "function") {
+    try {
+      process.send({ type: "job_enqueued" });
+    } catch {
+      // Non-fatal when IPC channel is unavailable
+    }
+  }
+}
+
 export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
   const router = Router();
   const uploadTempDir = path.join(os.tmpdir(), "virallens-uploads");
@@ -118,6 +128,7 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
       }
       const { jobId } = req.params as { jobId: string };
       const job = await deps.deletionService.retryDeletionJob(req.user.id, jobId);
+      notifyJobEnqueued();
       res.status(202).json(job);
     })
   );
@@ -148,6 +159,7 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
         title: customTitle,
       });
 
+      notifyJobEnqueued();
       res.status(201).json(result);
     })
   );
@@ -211,6 +223,7 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
         originalFilename: req.file.originalname,
         declaredMimeType: req.file.mimetype,
       });
+      notifyJobEnqueued();
       res.status(201).json(result);
     })
   );
@@ -297,6 +310,7 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
       }
       const { id, versionId } = req.params as { id: string; versionId: string };
       const result = await deps.documentsService.retryExtraction(req.user.id, id, versionId);
+      notifyJobEnqueued();
       res.status(200).json(result);
     })
   );
@@ -311,6 +325,7 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
       }
       const { id } = req.params as { id: string };
       const result = await deps.documentsService.retryExtraction(req.user.id, id);
+      notifyJobEnqueued();
       res.status(200).json(result);
     })
   );
@@ -328,6 +343,7 @@ export function createDocumentsRouter(deps: DocumentsRouterDeps): Router {
       }
       const { id } = req.params as { id: string };
       const result = await deps.deletionService.requestDocumentDeletion(req.user.id, id);
+      notifyJobEnqueued();
       res.status(result.status === "completed" ? 200 : 202).json(result);
     })
   );

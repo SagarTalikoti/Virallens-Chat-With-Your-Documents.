@@ -9,6 +9,7 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
     "start:worker": "node dist/worker.js",
+    "start:combined": "node dist/combined.js",
     "db:migrate": "tsx src/db/migrate.ts up",
     "db:migrate:prod": "node dist/db/migrate.js up",
     "db:status": "tsx src/db/migrate.ts status",

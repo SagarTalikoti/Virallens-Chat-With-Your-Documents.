@@ -1,5 +1,6 @@
 import { createApp } from "./app.js";
 import { parseEnv } from "./config/env.js";
+import { ensureDatabaseMigratedOnStart } from "./db/ensure-migrated.js";
 import { checkDatabaseHealth, createDatabasePool, verifyDatabaseConnection } from "./lib/db.js";
 import { createLogger } from "./lib/logger.js";
 import { createEmbeddingProviderFromEnv } from "./modules/embeddings/embedding-provider.factory.js";
@@ -12,6 +13,9 @@ async function main(): Promise<void> {
   const pool = createDatabasePool(env.DATABASE_URL, env.PG_POOL_MAX, logger);
 
   await verifyDatabaseConnection(pool);
+  if (env.RUN_MIGRATIONS_ON_START && process.env.VIRALLENS_SUPERVISED !== "1") {
+    await ensureDatabaseMigratedOnStart(pool, logger);
+  }
   logger.info("PostgreSQL connection and pgvector extension verified");
 
   const storage = new S3StorageProvider({

@@ -1,4 +1,5 @@
 import { parseEnv } from "./config/env.js";
+import { ensureDatabaseMigratedOnStart } from "./db/ensure-migrated.js";
 import { createDatabasePool, verifyDatabaseConnection } from "./lib/db.js";
 import { createLogger } from "./lib/logger.js";
 import { DocumentChunkerService } from "./modules/chunking/chunker.service.js";
@@ -7,6 +8,7 @@ import { DeletionWorkerService } from "./modules/deletion/deletion-worker.servic
 import { createEmbeddingProviderFromEnv } from "./modules/embeddings/embedding-provider.factory.js";
 import { IndexingRepository } from "./modules/indexing/indexing.repo.js";
 import { DocumentIndexingService } from "./modules/indexing/indexing.service.js";
+import { AdaptivePoller } from "./modules/ingestion/adaptive-poller.js";
 import { IngestionRepository } from "./modules/ingestion/ingestion.repo.js";
 import { IngestionWorkerService } from "./modules/ingestion/ingestion-worker.service.js";
 import { createNodePdfPageRasterizer } from "./modules/ingestion/ocr/pdf-rasterizer.js";
@@ -20,6 +22,9 @@ async function main(): Promise<void> {
   const pool = createDatabasePool(env.DATABASE_URL, env.PG_POOL_MAX, logger);
 
   await verifyDatabaseConnection(pool);
+  if (env.RUN_MIGRATIONS_ON_START && process.env.VIRALLENS_SUPERVISED !== "1") {
+    await ensureDatabaseMigratedOnStart(pool, logger);
+  }
 
   const storage = new S3StorageProvider({
     endpoint: env.STORAGE_ENDPOINT,
@@ -30,7 +35,9 @@ async function main(): Promise<void> {
     forcePathStyle: env.STORAGE_FORCE_PATH_STYLE,
   });
 
-  const ocrProvider = env.OCR_ENABLED ? new TesseractOcrProvider() : null;
+  const ocrProvider = env.OCR_ENABLED
+    ? new TesseractOcrProvider({ idleTerminateMs: env.OCR_WORKER_IDLE_MS })
+    : null;
   const pdfRasterizer = env.OCR_ENABLED ? createNodePdfPageRasterizer() : null;
   const registry = createDefaultExtractorRegistry({ ocrProvider, pdfRasterizer });
   const repo = new IngestionRepository(pool);
@@ -75,8 +82,10 @@ async function main(): Promise<void> {
       workerId: worker.workerId,
       deletionWorkerId: deletionWorker.workerId,
       pollIntervalMs: env.WORKER_POLL_INTERVAL_MS,
+      maxIdlePollMs: env.WORKER_MAX_IDLE_POLL_MS,
       concurrency: env.WORKER_CONCURRENCY,
       ocrEnabled: env.OCR_ENABLED,
+      ocrIdleTerminateMs: env.OCR_WORKER_IDLE_MS,
       embeddingProvider: embeddingProvider.providerName,
       embeddingModel: embeddingProvider.modelName,
       embeddingDimensions: embeddingProvider.dimensions,
@@ -85,52 +94,49 @@ async function main(): Promise<void> {
     "ViralLens extraction, indexing, and lifecycle deletion worker running"
   );
 
-  let stopping = false;
-  let activeCount = 0;
-
-  const tick = async () => {
-    if (stopping) return;
-    while (!stopping && activeCount < env.WORKER_CONCURRENCY) {
-      activeCount += 1;
-      try {
-        // Process cleanup deletions first so quarantined files are removed promptly
-        const deleted = await deletionWorker.processNextJob();
-        if (deleted) {
-          continue;
-        }
-        const processed = await worker.processNextJob();
-        if (!processed) {
-          break;
-        }
-      } catch (err) {
-        logger.error({ err }, "Unexpected worker tick error");
-        break;
-      } finally {
-        activeCount -= 1;
+  const poller = new AdaptivePoller({
+    baseIntervalMs: env.WORKER_POLL_INTERVAL_MS,
+    maxIntervalMs: env.WORKER_MAX_IDLE_POLL_MS,
+    concurrency: env.WORKER_CONCURRENCY,
+    onPoll: async () => {
+      // Process cleanup deletions first so quarantined files are removed promptly
+      const deleted = await deletionWorker.processNextJob();
+      if (deleted) {
+        return true;
       }
+      return worker.processNextJob();
+    },
+    onError: (err) => {
+      logger.error({ err }, "Unexpected worker tick error");
+    },
+  });
+
+  poller.start();
+
+  const onMessage = (msg: unknown) => {
+    if (typeof msg === "object" && msg !== null && "type" in msg && msg.type === "wake") {
+      poller.wake();
     }
   };
+  process.on("message", onMessage);
 
-  void tick();
-  const interval = setInterval(() => {
-    void tick();
-  }, env.WORKER_POLL_INTERVAL_MS);
-
+  let stopping = false;
   const shutdown = (signal: NodeJS.Signals) => {
     if (stopping) return;
     stopping = true;
-    clearInterval(interval);
+    process.off("message", onMessage);
     logger.info({ signal }, "Shutting down ViralLens extraction worker gracefully");
 
-    const waitLoop = setInterval(() => {
-      if (activeCount === 0) {
-        clearInterval(waitLoop);
-        void Promise.all([ocrProvider?.terminate?.(), pool.end()]).finally(() => {
-          process.exit(0);
-        });
-      }
-    }, 100);
-    setTimeout(() => process.exit(1), 15_000).unref();
+    const forceTimer = setTimeout(() => process.exit(1), 15_000);
+    forceTimer.unref();
+
+    void poller
+      .stop(12_000)
+      .then(() => Promise.all([ocrProvider?.terminate?.(), pool.end()]))
+      .finally(() => {
+        clearTimeout(forceTimer);
+        process.exit(0);
+      });
   };
 
   process.on("SIGTERM", () => shutdown("SIGTERM"));
