@@ -20,6 +20,7 @@
     "@aws-sdk/s3-request-presigner": "^3.1187.0",
     "@clerk/express": "^2.1.106",
     "@kenjiuno/msgreader": "^1.29.0",
+    "@napi-rs/canvas": "^1.2.1",
     "@tesseract.js-data/eng": "^1.0.0",
     "@virallens/shared": "workspace:*",
     "cheerio": "^1.2.0",
@@ -45,7 +46,6 @@
     "zod": "^3.24.2"
   },
   "devDependencies": {
-    "@napi-rs/canvas": "^1.2.1",
     "@types/cookie-parser": "^1.4.10",
     "@types/cors": "^2.8.17",
     "@types/express": "^4.17.21",

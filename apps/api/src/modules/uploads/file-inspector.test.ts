@@ -560,5 +560,57 @@ describe("multi-format file inspector & security validation", () => {
         limits: DEFAULT_LIMITS,
       })
     ).rejects.toThrow(/Binary NUL bytes/);
+
+    // Encrypted OOXML (password-protected Office doc wrapped in OLE2 EncryptedPackage)
+    const encryptedDocx = await writeFixture(
+      "secret.docx",
+      makeOle2Buffer("EncryptionInfo EncryptedPackage")
+    );
+    await expect(
+      inspectUploadedFile({
+        filePath: encryptedDocx,
+        originalFilename: "secret.docx",
+        declaredMimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        limits: DEFAULT_LIMITS,
+      })
+    ).rejects.toMatchObject({ code: "PASSWORD_PROTECTED_FILE" });
+
+    // Padded standalone SVG (> 512 bytes before <svg>) disguised as .txt must be blocked
+    const paddedSvgPath = await writeFixture(
+      "fake.txt",
+      `<!-- ${"a".repeat(700)} --><svg onload="alert(1)"><text>xss</text></svg>`
+    );
+    await expect(
+      inspectUploadedFile({
+        filePath: paddedSvgPath,
+        originalFilename: "fake.txt",
+        declaredMimeType: "text/plain",
+        limits: DEFAULT_LIMITS,
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN_FILE_TYPE" });
+
+    // Legitimate .tsx React component containing inline <svg> icon must be allowed
+    const validTsxPath = await writeFixture(
+      "Icon.tsx",
+      `export function Icon() { return (<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="4" /></svg>); }`
+    );
+    const tsxRes = await inspectUploadedFile({
+      filePath: validTsxPath,
+      originalFilename: "Icon.tsx",
+      declaredMimeType: "text/tsx",
+      limits: DEFAULT_LIMITS,
+    });
+    expect(tsxRes.detectedFormat).toBe("tsx");
+
+    // Empty 0-byte upload rejected
+    const emptyFile = await writeFixture("empty.pdf", Buffer.alloc(0));
+    await expect(
+      inspectUploadedFile({
+        filePath: emptyFile,
+        originalFilename: "empty.pdf",
+        declaredMimeType: "application/pdf",
+        limits: DEFAULT_LIMITS,
+      })
+    ).rejects.toMatchObject({ code: "EMPTY_FILE" });
   });
 });

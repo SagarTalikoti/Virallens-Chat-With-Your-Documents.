@@ -99,11 +99,11 @@ async function main() {
 
     const storage = new S3StorageProvider({
       endpoint: process.env.STORAGE_ENDPOINT ?? "http://localhost:9000",
-      region: "us-east-1",
+      region: process.env.STORAGE_REGION ?? "us-east-1",
       bucket: process.env.STORAGE_BUCKET ?? "virallens-private",
       accessKeyId: process.env.STORAGE_ACCESS_KEY_ID ?? "minioadmin",
       secretAccessKey: process.env.STORAGE_SECRET_ACCESS_KEY ?? "minioadmin_dev_password",
-      forcePathStyle: true,
+      forcePathStyle: process.env.STORAGE_FORCE_PATH_STYLE !== "false",
     });
     await storage.ensureBucketExists();
 

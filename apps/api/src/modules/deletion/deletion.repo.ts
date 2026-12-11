@@ -345,7 +345,18 @@ export class DeletionRepository {
       );
 
       if (input.scope === "document" && input.documentId) {
-        // Scrub document ID from multi-document conversation scopes so zero dangling references remain
+        // Delete multi-doc conversations whose last remaining selected document was just deleted
+        // so turn history never silently widens to search unrelated library documents.
+        await client.query(
+          `DELETE FROM conversations
+           WHERE user_id = $2
+             AND document_id IS NULL
+             AND cardinality(selected_document_ids) > 0
+             AND array_length(array_remove(selected_document_ids, $1), 1) IS NULL`,
+          [input.documentId, input.userId]
+        );
+
+        // Scrub document ID from remaining multi-document conversation scopes so zero dangling references remain
         await client.query(
           `UPDATE conversations
            SET selected_document_ids = array_remove(selected_document_ids, $1)

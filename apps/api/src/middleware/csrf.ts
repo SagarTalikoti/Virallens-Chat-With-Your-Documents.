@@ -3,8 +3,17 @@ import { ForbiddenError } from "../lib/errors.js";
 
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
-export function createCsrfOriginMiddleware(allowedOrigin: string) {
-  const normalizedAllowedOrigin = new URL(allowedOrigin).origin;
+export function parseAllowedOrigins(raw: string | readonly string[]): string[] {
+  const parts: readonly string[] = typeof raw === "string" ? raw.split(",") : raw;
+  const origins = parts
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((candidate) => new URL(candidate).origin);
+  return [...new Set(origins)];
+}
+
+export function createCsrfOriginMiddleware(allowedOrigin: string | readonly string[]) {
+  const allowedOriginSet = new Set(parseAllowedOrigins(allowedOrigin));
 
   return (req: Request, _res: Response, next: NextFunction): void => {
     if (
@@ -17,7 +26,7 @@ export function createCsrfOriginMiddleware(allowedOrigin: string) {
 
     const originHeader = req.header("origin");
     if (originHeader) {
-      if (originHeader !== normalizedAllowedOrigin) {
+      if (!allowedOriginSet.has(originHeader)) {
         next(new ForbiddenError("Cross-origin request rejected.", "CSRF_ORIGIN_MISMATCH"));
         return;
       }
@@ -29,7 +38,7 @@ export function createCsrfOriginMiddleware(allowedOrigin: string) {
     if (refererHeader) {
       try {
         const refererOrigin = new URL(refererHeader).origin;
-        if (refererOrigin !== normalizedAllowedOrigin) {
+        if (!allowedOriginSet.has(refererOrigin)) {
           next(new ForbiddenError("Cross-origin referer rejected.", "CSRF_ORIGIN_MISMATCH"));
           return;
         }

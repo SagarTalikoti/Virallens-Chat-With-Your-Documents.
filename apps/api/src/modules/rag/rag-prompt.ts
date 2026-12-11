@@ -39,11 +39,11 @@ export function inspectAndEscapeUntrustedText(rawText: string): {
     }
   }
 
-  // Escape XML/delimiter tags so untrusted evidence cannot close <evidence> or <retrieved_sources>
+  // Neutralize control tokens BEFORE escaping XML/HTML brackets so they are always stripped
   const escapedText = rawText
+    .replace(/<\|im_start\|>|<\|im_end\|>/gi, "[CONTROL_TOKEN]")
     .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/<\|im_start\|>|<\|im_end\|>/gi, "[CONTROL_TOKEN]");
+    .replace(/>/g, "&gt;");
 
   return { escapedText, detectedSignals };
 }
@@ -141,17 +141,28 @@ export function buildGroundedRagPrompt(input: {
     '9. Return strictly valid JSON matching this schema: {"answer": string, "evidenceStatus": "sufficient"|"partial"|"insufficient"|"conflicting", "citations": [{"evidenceId": "E1", "quote": "exact short excerpt from E1"}], "limitations": [string]}.',
   ].join("\n");
 
-  const sanitizedHistory = (input.history ?? []).slice(-4).map((h) => ({
-    role: h.role,
-    content: h.content.slice(0, 1500),
-  }));
+  const sanitizedHistory = (input.history ?? []).slice(-4).map((h) => {
+    const inspectedHistory = inspectAndEscapeUntrustedText(h.content.slice(0, 1500));
+    if (inspectedHistory.detectedSignals.length > 0) {
+      promptInjectionSignalsDetected = true;
+    }
+    return {
+      role: h.role,
+      content: inspectedHistory.escapedText,
+    };
+  });
+
+  const inspectedQuestion = inspectAndEscapeUntrustedText(input.question);
+  if (inspectedQuestion.detectedSignals.length > 0) {
+    promptInjectionSignalsDetected = true;
+  }
 
   const userPrompt = [
     "<retrieved_sources>",
     formattedBlocks.join("\n\n"),
     "</retrieved_sources>",
     "",
-    `<user_question>${inspectAndEscapeUntrustedText(input.question).escapedText}</user_question>`,
+    `<user_question>${inspectedQuestion.escapedText}</user_question>`,
     "",
     "Respond strictly in JSON matching the required schema.",
   ].join("\n");

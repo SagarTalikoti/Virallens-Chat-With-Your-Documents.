@@ -15,7 +15,26 @@ const EnvSchema = z
       .enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
       .default("info"),
     API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
-    CORS_ORIGIN: z.string().url().default("http://localhost:3000"),
+    TRUST_PROXY: z.coerce.number().int().min(0).max(5).default(0),
+    CORS_ORIGIN: z
+      .string()
+      .default("http://localhost:3000")
+      .refine(
+        (raw) =>
+          raw
+            .split(",")
+            .map((part) => part.trim())
+            .filter(Boolean)
+            .every((candidate) => {
+              try {
+                new URL(candidate);
+                return true;
+              } catch {
+                return false;
+              }
+            }),
+        "CORS_ORIGIN must be a valid URL or comma-separated list of URLs"
+      ),
 
     DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
     PG_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),

@@ -9,6 +9,7 @@ import { IndexingRepository } from "./modules/indexing/indexing.repo.js";
 import { DocumentIndexingService } from "./modules/indexing/indexing.service.js";
 import { IngestionRepository } from "./modules/ingestion/ingestion.repo.js";
 import { IngestionWorkerService } from "./modules/ingestion/ingestion-worker.service.js";
+import { createNodePdfPageRasterizer } from "./modules/ingestion/ocr/pdf-rasterizer.js";
 import { TesseractOcrProvider } from "./modules/ingestion/ocr/tesseract-ocr.provider.js";
 import { createDefaultExtractorRegistry } from "./modules/ingestion/registry.js";
 import { S3StorageProvider } from "./modules/storage/s3-storage.service.js";
@@ -30,7 +31,8 @@ async function main(): Promise<void> {
   });
 
   const ocrProvider = env.OCR_ENABLED ? new TesseractOcrProvider() : null;
-  const registry = createDefaultExtractorRegistry({ ocrProvider });
+  const pdfRasterizer = env.OCR_ENABLED ? createNodePdfPageRasterizer() : null;
+  const registry = createDefaultExtractorRegistry({ ocrProvider, pdfRasterizer });
   const repo = new IngestionRepository(pool);
   const indexingRepo = new IndexingRepository(pool);
   const chunker = new DocumentChunkerService({

@@ -100,11 +100,11 @@ describe.skipIf(!RUN_DB_TESTS)(
 
       storage = new S3StorageProvider({
         endpoint: STORAGE_ENDPOINT,
-        region: "us-east-1",
+        region: process.env.STORAGE_REGION ?? "us-east-1",
         bucket: STORAGE_BUCKET,
         accessKeyId: STORAGE_ACCESS_KEY,
         secretAccessKey: STORAGE_SECRET_KEY,
-        forcePathStyle: true,
+        forcePathStyle: process.env.STORAGE_FORCE_PATH_STYLE !== "false",
       });
       await storage.ensureBucketExists();
 

@@ -25,6 +25,7 @@ async function main(): Promise<void> {
 
   const app = createApp({
     corsOrigin: env.CORS_ORIGIN,
+    trustProxy: env.TRUST_PROXY,
     logger,
     checkReadiness: () => checkDatabaseHealth(pool),
     pool,

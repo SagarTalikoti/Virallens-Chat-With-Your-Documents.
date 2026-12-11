@@ -271,6 +271,9 @@ importers:
       "@kenjiuno/msgreader":
         specifier: ^1.29.0
         version: 1.29.0
+      "@napi-rs/canvas":
+        specifier: ^1.2.1
+        version: 1.2.1
       "@tesseract.js-data/eng":
         specifier: ^1.0.0
         version: 1.0.0
@@ -341,9 +344,6 @@ importers:
         specifier: ^3.24.2
         version: 3.25.76
     devDependencies:
-      "@napi-rs/canvas":
-        specifier: ^1.2.1
-        version: 1.2.1
       "@types/cookie-parser":
         specifier: ^1.4.10
         version: 1.4.10(@types/express@4.17.25)

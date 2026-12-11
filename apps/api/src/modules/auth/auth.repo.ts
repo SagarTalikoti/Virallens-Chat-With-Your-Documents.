@@ -134,13 +134,33 @@ export class AuthRepository {
         return mapUserRow(migratedRes.rows[0]!);
       }
 
-      const insertedRes = await client.query<UserRow>(
-        `INSERT INTO users (id, email, name, image_url, auth_provider, password_hash)
-         VALUES ($1, $2, $3, $4, 'clerk', NULL)
-         RETURNING id, email, name, image_url, auth_provider, created_at`,
-        [profile.id, normalizedEmail, trimmedName, imageUrl]
-      );
-      return mapUserRow(insertedRes.rows[0]!);
+      try {
+        const insertedRes = await client.query<UserRow>(
+          `INSERT INTO users (id, email, name, image_url, auth_provider, password_hash)
+           VALUES ($1, $2, $3, $4, 'clerk', NULL)
+           ON CONFLICT (id) DO UPDATE
+             SET email = EXCLUDED.email,
+                 name = EXCLUDED.name,
+                 image_url = EXCLUDED.image_url,
+                 auth_provider = 'clerk'
+           RETURNING id, email, name, image_url, auth_provider, created_at`,
+          [profile.id, normalizedEmail, trimmedName, imageUrl]
+        );
+        return mapUserRow(insertedRes.rows[0]!);
+      } catch (err) {
+        if (
+          typeof err === "object" &&
+          err !== null &&
+          "code" in err &&
+          (err as { code?: unknown }).code === "23505"
+        ) {
+          throw new ConflictError(
+            "An account with this email address already exists.",
+            "EMAIL_ALREADY_EXISTS"
+          );
+        }
+        throw err;
+      }
     });
   }
 }

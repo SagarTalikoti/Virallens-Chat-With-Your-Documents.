@@ -364,6 +364,12 @@ async function inspectOle2Binary(filePath: string): Promise<string> {
   const buf = await readHeadSample(filePath, sampleSize);
   const utf16Text = buf.toString("utf16le");
 
+  if (utf16Text.includes("EncryptedPackage") || utf16Text.includes("EncryptionInfo")) {
+    throw new BadRequestError(
+      "Password-protected or encrypted Office documents are not supported.",
+      "PASSWORD_PROTECTED_FILE"
+    );
+  }
   if (utf16Text.includes("WordDocument")) {
     return "doc";
   }
@@ -518,9 +524,19 @@ export async function inspectUploadedFile(input: {
     );
   }
 
-  // SVG XSS protection even if disguised with another extension
-  const headLower = head.subarray(0, 512).toString("utf8").toLowerCase();
-  if (headLower.includes("<svg") && declaredSpec.id !== "xml") {
+  // Standalone SVG XSS protection across full 8 KiB header sample (without blocking JSX/HTML inline markup snippets)
+  const headText = head.toString("utf8");
+  const isStandaloneSvgDoc =
+    /^\s*(?:<\?xml[\s\S]*?\?>\s*)?(?:<!DOCTYPE[\s\S]*?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg\b/i.test(
+      headText
+    );
+  const containsSvgTagInNonCode =
+    declaredSpec.category !== "code" &&
+    declaredSpec.id !== "html" &&
+    declaredSpec.id !== "markdown" &&
+    declaredSpec.id !== "xml" &&
+    /<svg[\s>]/i.test(headText);
+  if ((isStandaloneSvgDoc && declaredSpec.id !== "xml") || containsSvgTagInNonCode) {
     throw new BadRequestError(
       "SVG content is blocked due to active script execution risks.",
       "FORBIDDEN_FILE_TYPE"

@@ -1,10 +1,12 @@
 import crypto from "node:crypto";
+import { createClerkClient } from "@clerk/express";
+import cookieParser from "cookie-parser";
 import express from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import { AuthResponseSchema } from "@virallens/shared";
 import { createLogger } from "../../lib/logger.js";
-import { createCsrfOriginMiddleware } from "../../middleware/csrf.js";
+import { createCsrfOriginMiddleware, parseAllowedOrigins } from "../../middleware/csrf.js";
 import { createErrorHandler } from "../../middleware/error-handler.js";
 import { createRequireAuthMiddleware } from "../../middleware/require-auth.js";
 import {
@@ -80,10 +82,19 @@ describe("Clerk Express JWT verification, CSRF & webhook security (unit)", () =>
       }),
     } as unknown as DeletionService;
 
+    const deleteClerkUserSpy = vi.fn(() => Promise.resolve({ id: "deleted" }));
+    const fakeClerkClient = createClerkClient({
+      publishableKey: TEST_PK,
+      secretKey: TEST_SK,
+    });
+    fakeClerkClient.users.deleteUser =
+      deleteClerkUserSpy as unknown as typeof fakeClerkClient.users.deleteUser;
+
     const authService = new AuthService(store.repo, deletionService, {
       clerkPublishableKey: TEST_PK,
       clerkSecretKey: TEST_SK,
       clerkJwtKey: keyPair.publicKeyPem,
+      clerkClient: fakeClerkClient,
       resolveClerkProfile: (userId) =>
         Promise.resolve({
           id: userId,
@@ -104,18 +115,20 @@ describe("Clerk Express JWT verification, CSRF & webhook security (unit)", () =>
         logger,
       })
     );
+    app.use(cookieParser());
     app.use(express.json());
-    app.use(createCsrfOriginMiddleware("http://localhost:3000"));
+    const allowedOrigins = "http://localhost:3000,https://virallense.vercel.app";
+    app.use(createCsrfOriginMiddleware(allowedOrigins));
 
     const requireAuth = createRequireAuthMiddleware({
       clerkSecretKey: TEST_SK,
       clerkJwtKey: keyPair.publicKeyPem,
-      authorizedParties: ["http://localhost:3000"],
+      authorizedParties: parseAllowedOrigins(allowedOrigins),
       authService,
     });
     app.use("/api/auth", createAuthRouter({ authService, requireAuth }));
     app.use(createErrorHandler(logger));
-    return { app, store };
+    return { app, store, deleteClerkUserSpy };
   }
 
   it("verifies valid Clerk Bearer JWT and derives userId strictly from verified session", async () => {
@@ -206,5 +219,55 @@ describe("Clerk Express JWT verification, CSRF & webhook security (unit)", () =>
       .send(delSigned.rawBody);
     expect(delRes.status).toBe(200);
     expect(store.users.has("user_2webhookUser01")).toBe(false);
+  });
+
+  it("enforces CSRF origin validation on cookie mutations and isolates account deletion", async () => {
+    const { app, store, deleteClerkUserSpy } = buildTestApp();
+    const token = signClerkTestJwt(keyPair, {
+      userId: "user_2csrfAlice01",
+      authorizedParty: "https://virallense.vercel.app",
+    });
+
+    // Reject cross-origin state-changing request
+    const crossOrigin = await request(app)
+      .delete("/api/auth/account")
+      .set("Origin", "https://evil.example.com")
+      .set("Authorization", `Bearer ${token}`);
+    expect(crossOrigin.status).toBe(403);
+    expect((crossOrigin.body as { error: { code: string } }).error.code).toBe(
+      "CSRF_ORIGIN_MISMATCH"
+    );
+
+    // Reject __session cookie mutation missing Origin/Referer and X-Requested-With
+    const cookieNoCsrf = await request(app)
+      .delete("/api/auth/account")
+      .set("Cookie", `__session=${token}`);
+    expect(cookieNoCsrf.status).toBe(403);
+    expect((cookieNoCsrf.body as { error: { code: string } }).error.code).toBe(
+      "CSRF_PROTECTION_REQUIRED"
+    );
+
+    // Unauthenticated DELETE rejected with 401
+    expect((await request(app).delete("/api/auth/account")).status).toBe(401);
+
+    // Seed Bob and Alice, ensure DELETE /api/auth/account only deletes verified Alice
+    await request(app).get("/api/auth/me").set("Authorization", `Bearer ${token}`).expect(200);
+    await store.repo.upsertClerkUser({
+      id: "user_2bobKeep01",
+      email: "bob@example.com",
+      emailVerified: true,
+      name: "Bob Keep",
+    });
+
+    const okDelete = await request(app)
+      .delete("/api/auth/account")
+      .set("Origin", "https://virallense.vercel.app")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ userId: "user_2bobKeep01" });
+    expect(okDelete.status).toBe(200);
+    expect(deleteClerkUserSpy).toHaveBeenCalledWith("user_2csrfAlice01");
+    expect(deleteClerkUserSpy).not.toHaveBeenCalledWith("user_2bobKeep01");
+    expect(store.users.has("user_2csrfAlice01")).toBe(false);
+    expect(store.users.has("user_2bobKeep01")).toBe(true);
   });
 });

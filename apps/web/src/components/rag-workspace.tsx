@@ -108,9 +108,10 @@ export function RagWorkspace({
   const [documents, setDocuments] = useState<DocumentListItem[]>(initialDocuments);
   const readyDocs = documents.filter(
     (d) =>
-      d.activeVersion?.processingStage === "ready" ||
-      d.latestVersion.processingStage === "ready" ||
-      d.latestVersion.extractionStatus === "succeeded"
+      (d.activeVersion?.processingStage === "ready" &&
+        d.activeVersion.embeddingStatus === "succeeded") ||
+      (d.latestVersion.processingStage === "ready" &&
+        d.latestVersion.embeddingStatus === "succeeded")
   );
 
   const [selectedDocId, setSelectedDocId] = useState<string>(

@@ -10,7 +10,7 @@ import type { Pool } from "pg";
 import type { DatabaseHealth } from "./lib/db.js";
 import type { EmbeddingProvider, LlmProvider } from "./lib/ai/types.js";
 import { ForbiddenError, NotFoundError } from "./lib/errors.js";
-import { createCsrfOriginMiddleware } from "./middleware/csrf.js";
+import { createCsrfOriginMiddleware, parseAllowedOrigins } from "./middleware/csrf.js";
 import { createErrorHandler } from "./middleware/error-handler.js";
 import { requestIdMiddleware } from "./middleware/request-id.js";
 import { createRequireAuthMiddleware } from "./middleware/require-auth.js";
@@ -44,6 +44,7 @@ import type { FileInspectionLimits } from "./modules/uploads/file-inspector.js";
 
 export interface CreateAppOptions {
   corsOrigin: string;
+  trustProxy?: number | boolean;
   logger: pino.Logger;
   checkReadiness: () => Promise<DatabaseHealth>;
   pool?: Pool;
@@ -72,9 +73,17 @@ export interface CreateAppOptions {
 
 export function createApp(options: CreateAppOptions): Express {
   const app = express();
-  const allowedOrigin = new URL(options.corsOrigin).origin;
+  const allowedOrigins = parseAllowedOrigins(options.corsOrigin);
+  const allowedOriginSet = new Set(allowedOrigins);
 
   app.disable("x-powered-by");
+  if (
+    options.trustProxy !== undefined &&
+    options.trustProxy !== false &&
+    options.trustProxy !== 0
+  ) {
+    app.set("trust proxy", options.trustProxy);
+  }
   app.use(requestIdMiddleware);
   app.use(
     helmet({
@@ -84,7 +93,7 @@ export function createApp(options: CreateAppOptions): Express {
   app.use(
     cors({
       origin: (origin, callback) => {
-        if (!origin || origin === allowedOrigin) {
+        if (!origin || allowedOriginSet.has(origin)) {
           callback(null, true);
           return;
         }
@@ -140,13 +149,13 @@ export function createApp(options: CreateAppOptions): Express {
 
   app.use("/health", createHealthRouter({ checkReadiness: options.checkReadiness }));
 
-  app.use(createCsrfOriginMiddleware(allowedOrigin));
+  app.use(createCsrfOriginMiddleware(allowedOrigins));
 
   if (options.pool && options.auth && sharedAuthService && sharedDeletionService) {
     const requireAuth = createRequireAuthMiddleware({
       clerkSecretKey: options.auth.clerkSecretKey,
       clerkJwtKey: options.auth.clerkJwtKey,
-      authorizedParties: [allowedOrigin],
+      authorizedParties: allowedOrigins,
       authService: sharedAuthService,
     });
 

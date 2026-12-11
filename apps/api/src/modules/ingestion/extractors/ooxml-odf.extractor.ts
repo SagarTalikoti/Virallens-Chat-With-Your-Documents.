@@ -201,49 +201,64 @@ function parseOdtContentXml(xmlText: string): ExtractedUnit[] {
   let currentSection = "Document";
   let paraIdx = 0;
 
-  for (const node of textChildren) {
-    if ("text:h" in node) {
-      const heading = normalizeLineText(collectTextFromOrderedNodes(node["text:h"]));
-      if (heading) {
-        currentSection = heading.slice(0, 140);
-        paraIdx += 1;
-        units.push({
-          contentType: "text",
-          content: heading,
-          sectionTitle: currentSection,
-          sourceLabel: `${currentSection}, ¶${paraIdx}`,
-          location: { kind: "section", sectionTitle: currentSection, paragraphIndex: paraIdx },
-        });
+  const visitNodes = (nodes: OrderedXmlNode[]) => {
+    for (const node of nodes) {
+      if ("text:h" in node) {
+        const heading = normalizeLineText(collectTextFromOrderedNodes(node["text:h"]));
+        if (heading) {
+          currentSection = heading.slice(0, 140);
+          paraIdx += 1;
+          units.push({
+            contentType: "text",
+            content: heading,
+            sectionTitle: currentSection,
+            sourceLabel: `${currentSection}, ¶${paraIdx}`,
+            location: { kind: "section", sectionTitle: currentSection, paragraphIndex: paraIdx },
+          });
+        }
+        continue;
       }
-    } else if ("text:p" in node) {
-      const para = normalizeLineText(collectTextFromOrderedNodes(node["text:p"]));
-      if (para) {
-        paraIdx += 1;
-        units.push({
-          contentType: "text",
-          content: para,
-          sectionTitle: currentSection,
-          sourceLabel: `${currentSection}, ¶${paraIdx}`,
-          location: { kind: "section", sectionTitle: currentSection, paragraphIndex: paraIdx },
-        });
+      if ("text:p" in node) {
+        const para = normalizeLineText(collectTextFromOrderedNodes(node["text:p"]));
+        if (para) {
+          paraIdx += 1;
+          units.push({
+            contentType: "text",
+            content: para,
+            sectionTitle: currentSection,
+            sourceLabel: `${currentSection}, ¶${paraIdx}`,
+            location: { kind: "section", sectionTitle: currentSection, paragraphIndex: paraIdx },
+          });
+        }
+        continue;
       }
-    } else if ("table:table" in node) {
-      const table = parseOdfTableNode(node["table:table"] as OrderedXmlNode[], currentSection);
-      if (table) {
-        paraIdx += 1;
-        units.push({
-          contentType: "table",
-          content: formatTableAsMarkdown(table),
-          sectionTitle: currentSection,
-          sourceLabel: `${currentSection}, Table (¶${paraIdx})`,
-          location: { kind: "section", sectionTitle: currentSection, paragraphIndex: paraIdx },
-          tables: [table],
-        });
+      if ("table:table" in node) {
+        const table = parseOdfTableNode(node["table:table"] as OrderedXmlNode[], currentSection);
+        if (table) {
+          paraIdx += 1;
+          units.push({
+            contentType: "table",
+            content: formatTableAsMarkdown(table),
+            sectionTitle: currentSection,
+            sourceLabel: `${currentSection}, Table (¶${paraIdx})`,
+            location: { kind: "section", sectionTitle: currentSection, paragraphIndex: paraIdx },
+            tables: [table],
+          });
+        }
+        continue;
+      }
+      for (const [k, v] of Object.entries(node)) {
+        if (k === ":@" || k === "#text" || !Array.isArray(v)) continue;
+        visitNodes(v as OrderedXmlNode[]);
       }
     }
-  }
+  };
+
+  visitNodes(textChildren);
   return units;
 }
+
+const ODS_ROWS_PER_UNIT = 50;
 
 function parseOdsContentXml(xmlText: string, maxSheets: number): ExtractedUnit[] {
   const parsed = xmlParser.parse(xmlText) as OrderedXmlNode[];
@@ -267,22 +282,49 @@ function parseOdsContentXml(xmlText: string, maxSheets: number): ExtractedUnit[]
       );
     }
     const sheetName = getAttr(node, "@_table:name") ?? `Sheet ${sheetCount}`;
-    const table = parseOdfTableNode(node["table:table"] as OrderedXmlNode[], sheetName);
-    if (!table) continue;
-    const totalRows = 1 + table.rows.length;
-    units.push({
-      contentType: "table",
-      content: formatTableAsMarkdown(table),
-      sectionTitle: sheetName,
-      sourceLabel: `Sheet "${sheetName}", rows 1–${totalRows}`,
-      location: {
-        kind: "sheet_row",
-        sheetName,
-        rowStart: 1,
-        rowEnd: totalRows,
-      },
-      tables: [table],
-    });
+    const fullTable = parseOdfTableNode(node["table:table"] as OrderedXmlNode[], sheetName);
+    if (!fullTable) continue;
+
+    if (fullTable.rows.length === 0) {
+      units.push({
+        contentType: "table",
+        content: formatTableAsMarkdown(fullTable),
+        sectionTitle: sheetName,
+        sourceLabel: `Sheet "${sheetName}", row 1`,
+        location: {
+          kind: "sheet_row",
+          sheetName,
+          rowStart: 1,
+          rowEnd: 1,
+        },
+        tables: [fullTable],
+      });
+      continue;
+    }
+
+    for (let offset = 0; offset < fullTable.rows.length; offset += ODS_ROWS_PER_UNIT) {
+      const sliceRows = fullTable.rows.slice(offset, offset + ODS_ROWS_PER_UNIT);
+      const rowStart = offset === 0 ? 1 : offset + 2;
+      const rowEnd = offset + sliceRows.length + 1;
+      const sliceTable: ExtractedTable = {
+        caption: sheetName,
+        headers: fullTable.headers,
+        rows: sliceRows,
+      };
+      units.push({
+        contentType: "table",
+        content: formatTableAsMarkdown(sliceTable),
+        sectionTitle: sheetName,
+        sourceLabel: `Sheet "${sheetName}", rows ${rowStart}–${rowEnd}`,
+        location: {
+          kind: "sheet_row",
+          sheetName,
+          rowStart,
+          rowEnd,
+        },
+        tables: [sliceTable],
+      });
+    }
   }
   return units;
 }

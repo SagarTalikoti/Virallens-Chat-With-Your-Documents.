@@ -3,6 +3,7 @@ import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
 import { createDefaultExtractorRegistry } from "./registry.js";
+import { createNodePdfPageRasterizer } from "./ocr/pdf-rasterizer.js";
 import { TesseractOcrProvider } from "./ocr/tesseract-ocr.provider.js";
 import type { ExtractionLimits, OcrProvider } from "./types.js";
 
@@ -520,8 +521,130 @@ describe("Stage 6 multi-format extraction adapters", () => {
       });
       expect(webpRes.ocrUsed).toBe(true);
       expect(webpRes.units[0]?.content.toUpperCase()).toContain("2026");
+
+      // Real image-only scanned PDF -> rasterized via createNodePdfPageRasterizer -> Tesseract OCR
+      const imgW = 360;
+      const imgH = 100;
+      const scanCanvas = createCanvas(imgW, imgH);
+      const scanCtx = scanCanvas.getContext("2d");
+      scanCtx.fillStyle = "#FFFFFF";
+      scanCtx.fillRect(0, 0, imgW, imgH);
+      scanCtx.fillStyle = "#000000";
+      scanCtx.font = "bold 30px sans-serif";
+      scanCtx.fillText("SCAN 2026", 30, 62);
+      const rgba = scanCtx.getImageData(0, 0, imgW, imgH).data;
+      const rgb = Buffer.alloc(imgW * imgH * 3);
+      for (let p = 0, q = 0; p < rgba.length; p += 4, q += 3) {
+        rgb[q] = rgba[p] ?? 255;
+        rgb[q + 1] = rgba[p + 1] ?? 255;
+        rgb[q + 2] = rgba[p + 2] ?? 255;
+      }
+
+      const contentStream = `q ${imgW} 0 0 ${imgH} 40 600 cm /Im1 Do Q`;
+      const header = Buffer.from("%PDF-1.4\n", "ascii");
+      const o1 = Buffer.from("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n", "ascii");
+      const o2 = Buffer.from(
+        "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        "ascii"
+      );
+      const o3 = Buffer.from(
+        "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n",
+        "ascii"
+      );
+      const o4 = Buffer.from(
+        `4 0 obj\n<< /Length ${Buffer.byteLength(contentStream, "ascii")} >>\nstream\n${contentStream}\nendstream\nendobj\n`,
+        "ascii"
+      );
+      const o5Head = Buffer.from(
+        `5 0 obj\n<< /Type /XObject /Subtype /Image /Width ${imgW} /Height ${imgH} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length ${rgb.length} >>\nstream\n`,
+        "ascii"
+      );
+      const o5Tail = Buffer.from("\nendstream\nendobj\n", "ascii");
+      const o5 = Buffer.concat([o5Head, rgb, o5Tail]);
+      const parts = [header, o1, o2, o3, o4, o5];
+      const offsets: number[] = [0];
+      let cursor = header.length;
+      for (const objBuf of [o1, o2, o3, o4, o5]) {
+        offsets.push(cursor);
+        cursor += objBuf.length;
+      }
+      let xref = `xref\n0 ${offsets.length}\n0000000000 65535 f \n`;
+      for (let i = 1; i < offsets.length; i++) {
+        xref += `${String(offsets[i]!).padStart(10, "0")} 00000 n \n`;
+      }
+      xref += `trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${cursor}\n%%EOF\n`;
+      const scannedPdfBuf = Buffer.concat([...parts, Buffer.from(xref, "ascii")]);
+
+      const ocrPdfRegistry = createDefaultExtractorRegistry({
+        ocrProvider,
+        pdfRasterizer: createNodePdfPageRasterizer(),
+      });
+      const scannedPdfRes = await ocrPdfRegistry.resolve("pdf")!.extract({
+        stream: Readable.from(scannedPdfBuf),
+        fileSizeBytes: scannedPdfBuf.length,
+        detectedFormat: "pdf",
+        fileExtension: "pdf",
+        originalFilename: "scanned-invoice.pdf",
+        limits: DEFAULT_LIMITS,
+      });
+      expect(scannedPdfRes.ocrUsed).toBe(true);
+      expect(scannedPdfRes.units[0]?.location).toMatchObject({
+        kind: "ocr_image",
+        pageNumber: 1,
+      });
+      expect(scannedPdfRes.units[0]?.content.toUpperCase()).toContain("2026");
+
+      // Nested ODT list/section traversal & ODS >50 row slicing
+      const odtZip = new JSZip();
+      odtZip.file("mimetype", "application/vnd.oasis.opendocument.text");
+      odtZip.file(
+        "content.xml",
+        `<?xml version="1.0"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:text><text:section text:name="Sec1"><text:h text:outline-level="1">Policy Clauses</text:h><text:list><text:list-item><text:p>Mandatory TLS 1.3 encryption in transit.</text:p></text:list-item></text:list></text:section></office:text></office:body></office:document-content>`
+      );
+      const odtBuf = await odtZip.generateAsync({ type: "nodebuffer" });
+      const odtRes = await ocrPdfRegistry.resolve("odt")!.extract({
+        stream: Readable.from(odtBuf),
+        fileSizeBytes: odtBuf.length,
+        detectedFormat: "odt",
+        fileExtension: "odt",
+        originalFilename: "nested.odt",
+        limits: DEFAULT_LIMITS,
+      });
+      expect(odtRes.units.some((u) => u.content.includes("Mandatory TLS 1.3"))).toBe(true);
+
+      const odsRows = Array.from(
+        { length: 65 },
+        (_, idx) =>
+          `<table:table-row><table:table-cell><text:p>Row${idx + 1}</text:p></table:table-cell><table:table-cell><text:p>${idx + 100}</text:p></table:table-cell></table:table-row>`
+      ).join("");
+      const odsZip = new JSZip();
+      odsZip.file("mimetype", "application/vnd.oasis.opendocument.spreadsheet");
+      odsZip.file(
+        "content.xml",
+        `<?xml version="1.0"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet><table:table table:name="Ledger"><table:table-row><table:table-cell><text:p>Item</text:p></table:table-cell><table:table-cell><text:p>Amount</text:p></table:table-cell></table:table-row>${odsRows}</table:table></office:spreadsheet></office:body></office:document-content>`
+      );
+      const odsBuf = await odsZip.generateAsync({ type: "nodebuffer" });
+      const odsRes = await ocrPdfRegistry.resolve("ods")!.extract({
+        stream: Readable.from(odsBuf),
+        fileSizeBytes: odsBuf.length,
+        detectedFormat: "ods",
+        fileExtension: "ods",
+        originalFilename: "ledger.ods",
+        limits: DEFAULT_LIMITS,
+      });
+      expect(odsRes.units).toHaveLength(2);
+      expect(odsRes.units[0]?.location).toMatchObject({
+        kind: "sheet_row",
+        rowStart: 1,
+        rowEnd: 51,
+      });
+      expect(odsRes.units[1]?.location).toMatchObject({
+        kind: "sheet_row",
+        rowStart: 52,
+        rowEnd: 66,
+      });
     } finally {
       await ocrProvider.terminate();
     }
-  }, 30_000);
+  }, 45_000);
 });

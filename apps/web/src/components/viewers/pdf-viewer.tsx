@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { DocumentExtractedUnit } from "@virallens/shared";
+import type { PDFDocumentProxy } from "pdfjs-dist";
 import { AlertTriangle, ChevronLeft, ChevronRight, Loader2, ZoomIn, ZoomOut } from "lucide-react";
 import { getAuthToken } from "@/lib/api-client";
 import {
@@ -27,6 +28,7 @@ export function PdfViewer({
   units,
 }: PdfViewerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [pageNumber, setPageNumber] = useState<number>(Math.max(1, targetPage));
   const [numPages, setNumPages] = useState<number>(1);
   const [zoom, setZoom] = useState<number>(1.1);
@@ -42,12 +44,13 @@ export function PdfViewer({
     setPageNumber(Math.max(1, targetPage));
   }, [targetPage, contentUrl]);
 
+  // Load and cache the PDF document instance once per contentUrl so pagination/zoom never re-downloads it
   useEffect(() => {
     let cancelled = false;
     let cleanupTask: (() => Promise<void>) | null = null;
-    let activeRenderCancel: (() => void) | null = null;
 
-    async function renderPdf() {
+    async function loadPdfDocument() {
+      setPdfDoc(null);
       setLoadingDoc(true);
       setPdfError(null);
       setHighlightRects([]);
@@ -65,17 +68,50 @@ export function PdfViewer({
         });
         cleanupTask = () => loadingTask.destroy();
 
-        const pdfDoc = await loadingTask.promise;
+        const loadedDoc = await loadingTask.promise;
         if (cancelled) return;
 
-        setNumPages(pdfDoc.numPages);
+        setNumPages(loadedDoc.numPages);
+        setPageNumber((prev) => Math.min(Math.max(1, prev), loadedDoc.numPages));
+        setPdfDoc(loadedDoc);
+      } catch (err) {
+        if (cancelled) return;
+        const msg = err instanceof Error ? err.message : "Unable to load PDF document.";
+        if (!/cancel|destroy/i.test(msg)) {
+          setPdfError(msg);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingDoc(false);
+        }
+      }
+    }
+
+    void loadPdfDocument();
+
+    return () => {
+      cancelled = true;
+      if (cleanupTask) void cleanupTask().catch(() => undefined);
+    };
+  }, [contentUrl]);
+
+  // Render active page and compute citation text highlights from the cached PDFDocumentProxy
+  useEffect(() => {
+    if (!pdfDoc) return;
+    let cancelled = false;
+    let activeRenderCancel: (() => void) | null = null;
+
+    async function renderPage() {
+      if (!pdfDoc) return;
+      setRenderingPage(true);
+      setHighlightRects([]);
+      setPageHasNoTextLayer(false);
+
+      try {
         const safePage = Math.min(Math.max(1, pageNumber), pdfDoc.numPages);
         if (safePage !== pageNumber) {
           setPageNumber(safePage);
         }
-
-        setLoadingDoc(false);
-        setRenderingPage(true);
 
         const page = await pdfDoc.getPage(safePage);
         if (cancelled) return;
@@ -145,20 +181,18 @@ export function PdfViewer({
         }
       } finally {
         if (!cancelled) {
-          setLoadingDoc(false);
           setRenderingPage(false);
         }
       }
     }
 
-    void renderPdf();
+    void renderPage();
 
     return () => {
       cancelled = true;
       if (activeRenderCancel) activeRenderCancel();
-      if (cleanupTask) void cleanupTask().catch(() => undefined);
     };
-  }, [contentUrl, pageNumber, zoom, targetPage, highlightExcerpt]);
+  }, [pdfDoc, pageNumber, zoom, targetPage, highlightExcerpt]);
 
   const currentPageUnit =
     units.find(
