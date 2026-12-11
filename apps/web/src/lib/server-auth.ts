@@ -1,22 +1,23 @@
 import { auth } from "@clerk/nextjs/server";
 import { AuthResponseSchema, type AuthUser } from "@virallens/shared";
+import { getServerApiUrl } from "./env";
 
-const API_BASE_URL =
-  process.env.API_INTERNAL_URL ?? process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+export async function getServerSessionUser(
+  options: { allowBackendFailure?: boolean } = {}
+): Promise<AuthUser | null> {
+  const apiBaseUrl = getServerApiUrl();
+  const authObj = await auth();
+  if (!authObj.userId) {
+    return null;
+  }
 
-export async function getServerSessionUser(): Promise<AuthUser | null> {
+  const token = await authObj.getToken();
+  if (!token) {
+    return null;
+  }
+
   try {
-    const authObj = await auth();
-    if (!authObj.userId) {
-      return null;
-    }
-
-    const token = await authObj.getToken();
-    if (!token) {
-      return null;
-    }
-
-    const res = await fetch(`${API_BASE_URL}/api/auth/me`, {
+    const res = await fetch(`${apiBaseUrl}/api/auth/me`, {
       method: "GET",
       headers: {
         Authorization: `Bearer ${token}`,
@@ -25,14 +26,29 @@ export async function getServerSessionUser(): Promise<AuthUser | null> {
       signal: AbortSignal.timeout(4000),
     });
 
-    if (!res.ok) {
+    if (res.status === 401) {
       return null;
+    }
+    if (!res.ok) {
+      if (options.allowBackendFailure) return null;
+      throw new Error(
+        `Backend API /api/auth/me returned HTTP ${res.status}. Verify API health, DATABASE_URL, and CORS/Clerk alignment.`
+      );
     }
 
     const json: unknown = await res.json();
     const parsed = AuthResponseSchema.safeParse(json);
-    return parsed.success ? parsed.data.user : null;
-  } catch {
-    return null;
+    if (!parsed.success) {
+      if (options.allowBackendFailure) return null;
+      throw new Error("Unexpected /api/auth/me response payload from backend API.");
+    }
+    return parsed.data.user;
+  } catch (err) {
+    if (options.allowBackendFailure) {
+      return null;
+    }
+    throw err instanceof Error
+      ? err
+      : new Error("Unable to reach backend API for session verification.");
   }
 }

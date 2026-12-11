@@ -41,7 +41,11 @@ import {
   type VerifiedCitationDetail,
 } from "@virallens/shared";
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+import { getPublicApiUrl } from "./env";
+
+function resolveApiBaseUrl(): string {
+  return getPublicApiUrl();
+}
 
 type TokenGetter = () => Promise<string | null>;
 
@@ -114,7 +118,7 @@ async function apiJsonRequest<T>(
     headers["Content-Type"] = "application/json";
   }
 
-  const res = await fetch(`${API_BASE_URL}${path}`, {
+  const res = await fetch(`${resolveApiBaseUrl()}${path}`, {
     method: options.method ?? "GET",
     credentials: "include",
     cache: "no-store",
@@ -244,7 +248,7 @@ export function uploadDocumentWithProgress(
   options: { title?: string; onProgress?: (percent: number) => void } = {}
 ): Promise<UploadDocumentResponse> {
   return uploadMultipartWithProgress(
-    `${API_BASE_URL}/api/documents/upload`,
+    `${resolveApiBaseUrl()}/api/documents/upload`,
     file,
     UploadDocumentResponseSchema,
     options
@@ -257,7 +261,7 @@ export function replaceDocumentWithProgress(
   options: { onProgress?: (percent: number) => void } = {}
 ): Promise<ReplaceDocumentResponse> {
   return uploadMultipartWithProgress(
-    `${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}/replace`,
+    `${resolveApiBaseUrl()}/api/documents/${encodeURIComponent(documentId)}/replace`,
     file,
     ReplaceDocumentResponseSchema,
     options
@@ -265,7 +269,7 @@ export function replaceDocumentWithProgress(
 }
 
 export function getDocumentDownloadEndpoint(documentId: string, versionId?: string): string {
-  const base = `${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}/download`;
+  const base = `${resolveApiBaseUrl()}/api/documents/${encodeURIComponent(documentId)}/download`;
   return versionId ? `${base}?versionId=${encodeURIComponent(versionId)}` : base;
 }
 
@@ -331,7 +335,7 @@ export async function retryDocumentExtraction(
 }
 
 export function getDocumentInlineContentUrl(documentId: string, versionId?: string): string {
-  const base = `${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}/content`;
+  const base = `${resolveApiBaseUrl()}/api/documents/${encodeURIComponent(documentId)}/content`;
   return versionId ? `${base}?versionId=${encodeURIComponent(versionId)}` : base;
 }
 

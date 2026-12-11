@@ -1,0 +1,12 @@
+.git
+apps/api/dist
+apps/api/migrations
+apps/api/src
+docker
+docs
+e2e
+playwright-report
+test-results
+.env
+.env.*
+!.env.example

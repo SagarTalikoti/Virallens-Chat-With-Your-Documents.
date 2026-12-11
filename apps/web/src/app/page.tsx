@@ -1,13 +1,13 @@
 import Link from "next/link";
 import { HealthLiveResponseSchema } from "@virallens/shared";
 import { AlertCircle, ArrowRight, CheckCircle2, FileText, ShieldCheck } from "lucide-react";
+import { getServerApiUrl } from "@/lib/env";
 import { getServerSessionUser } from "@/lib/server-auth";
 
 export const dynamic = "force-dynamic";
 
 async function fetchApiLiveStatus(): Promise<{ reachable: boolean }> {
-  const apiUrl =
-    process.env.API_INTERNAL_URL ?? process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+  const apiUrl = getServerApiUrl();
   try {
     const res = await fetch(`${apiUrl}/health/live`, {
       cache: "no-store",
@@ -25,7 +25,10 @@ async function fetchApiLiveStatus(): Promise<{ reachable: boolean }> {
 }
 
 export default async function HomePage() {
-  const [apiStatus, user] = await Promise.all([fetchApiLiveStatus(), getServerSessionUser()]);
+  const [apiStatus, user] = await Promise.all([
+    fetchApiLiveStatus(),
+    getServerSessionUser({ allowBackendFailure: true }),
+  ]);
 
   return (
     <div className="min-h-screen bg-surface-page text-ink-primary">

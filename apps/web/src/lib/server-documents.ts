@@ -7,14 +7,13 @@ import {
   type DeletionJobSummary,
   type DocumentListItem,
 } from "@virallens/shared";
-
-const API_BASE_URL =
-  process.env.API_INTERNAL_URL ?? process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+import { getServerApiUrl } from "./env";
 
 async function fetchAuthedJson<T>(
   endpoint: string,
   schema: { safeParse: (input: unknown) => { success: true; data: T } | { success: false } }
 ): Promise<T | null> {
+  const apiBaseUrl = getServerApiUrl();
   try {
     const authObj = await auth();
     if (!authObj.userId) {
@@ -25,7 +24,7 @@ async function fetchAuthedJson<T>(
       return null;
     }
 
-    const res = await fetch(`${API_BASE_URL}${endpoint}`, {
+    const res = await fetch(`${apiBaseUrl}${endpoint}`, {
       method: "GET",
       headers: {
         Authorization: `Bearer ${token}`,

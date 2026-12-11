@@ -11,6 +11,18 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   transpilePackages: ["@virallens/shared"],
+  async headers() {
+    return await Promise.resolve([
+      {
+        source: "/(.*)",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "X-DNS-Prefetch-Control", value: "off" },
+        ],
+      },
+    ]);
+  },
   webpack: (config) => {
     // Prevent Node-only optional canvas import inside pdfjs-dist during Next.js browser bundling
     config.resolve.alias = {

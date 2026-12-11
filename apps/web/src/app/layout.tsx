@@ -3,6 +3,7 @@ import { ClerkProvider } from "@clerk/nextjs";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { ClerkTokenBridge } from "@/components/clerk-token-bridge";
+import { getPublicApiUrl, validateClerkVercelEnv } from "@/lib/env";
 import "./globals.css";
 
 const inter = localFont({
@@ -19,8 +20,10 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
+  validateClerkVercelEnv();
+  getPublicApiUrl();
   return (
-    <ClerkProvider>
+    <ClerkProvider signInUrl="/sign-in" signUpUrl="/sign-up">
       <html lang="en" className={inter.variable}>
         <body className="min-h-screen bg-surface-page font-sans text-ink-primary antialiased">
           <ClerkTokenBridge />

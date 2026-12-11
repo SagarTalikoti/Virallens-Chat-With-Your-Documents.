@@ -127,7 +127,12 @@ const EnvSchema = z
 export type AppEnv = z.infer<typeof EnvSchema>;
 
 export function parseEnv(rawEnv: Record<string, string | undefined> = process.env): AppEnv {
-  const result = EnvSchema.safeParse(rawEnv);
+  const normalizedEnv: Record<string, string | undefined> = {
+    ...rawEnv,
+    // Render and similar PaaS hosts inject PORT dynamically; preserve explicit API_PORT otherwise.
+    API_PORT: rawEnv.PORT || rawEnv.API_PORT,
+  };
+  const result = EnvSchema.safeParse(normalizedEnv);
   if (!result.success) {
     const formatted = result.error.issues
       .map((issue) => `${issue.path.join(".") || "env"}: ${issue.message}`)

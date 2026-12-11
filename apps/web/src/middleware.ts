@@ -1,4 +1,7 @@
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
+import { validateClerkVercelEnv } from "@/lib/env";
+
+validateClerkVercelEnv();
 
 const isProtectedRoute = createRouteMatcher([
   "/dashboard(.*)",

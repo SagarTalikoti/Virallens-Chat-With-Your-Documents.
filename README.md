@@ -2,7 +2,7 @@
 
 Grounded document intelligence platform built with Next.js App Router, Express + TypeScript, PostgreSQL (`pgvector`), and S3-compatible private object storage.
 
-> **Current Implementation Status**: Stage 9 (Citation Verification, Multi-Format Evidence Viewer & Document Navigation) is implemented on top of Stages 2–8. Document replacement UX, complete deletion lifecycle, and deployment automation will follow in Stages 10–12.
+> **Current Implementation Status**: Stages 2–13 are implemented (Clerk authentication, multi-format upload/storage, extraction + PDF raster OCR, chunking + pgvector indexing, hybrid RAG + prompt-injection protection, DB-verified citations + multi-format viewer, atomic replacement/deletion, full frontend shell, QA/security audit, and Vercel/Render/Docker deployment configurations).
 
 ---
 
@@ -116,7 +116,7 @@ The indexing pipeline (`DocumentChunkerService`, `OpenAiEmbeddingProvider` / `Ge
 
 The background worker (`pnpm dev:worker` / `pnpm --filter @virallens/api start:worker`) claims queued jobs from `processing_jobs` using `FOR UPDATE SKIP LOCKED`, streams files from private S3/RustFS object storage, runs format-specific extractors with source provenance, and persists structured units into `document_extracted_units`.
 
-### Implemented & Tested Extraction Formats (31 Formats)
+### Implemented & Tested Extraction Formats (32 Implemented, 2 Explicitly Unsupported)
 
 | Category          | Implemented & Tested                                                   | Source Provenance                                                                       | Library / Mechanism                                                                                          |
 | :---------------- | :--------------------------------------------------------------------- | :-------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------- |
@@ -131,7 +131,7 @@ The background worker (`pnpm dev:worker` / `pnpm --filter @virallens/api start:w
 ### Explicitly Unsupported Formats & Known Limitations
 
 - **Unsupported legacy binary formats (`xls`, `ppt`)**: Upload validation identifies `xls` and `ppt` via OLE2 headers, and the worker explicitly marks them `extraction_status = 'unsupported'` (`processing_stage = 'failed'`) with guidance to convert to `.xlsx`, `.pptx`, or `.pdf`. No unreliable binary BIFF/PPT parser is faked.
-- **Scanned / image-only PDFs**: Detected via low non-whitespace character density. Without a PDF-to-raster renderer or when OCR yields insufficient text, scanned PDFs fail explicitly (`SCANNED_PDF_OCR_REQUIRED`) rather than being silently marked ready.
+- **Scanned / image-only PDFs**: Detected via low non-whitespace character density. When `OCR_ENABLED=true`, the background worker uses `createNodePdfPageRasterizer()` (`@napi-rs/canvas`) and `TesseractOcrProvider` (`tesseract.js`) to extract text per page; if OCR is disabled or yields insufficient text, scanned PDFs fail explicitly (`SCANNED_PDF_OCR_REQUIRED`) rather than being silently marked ready.
 - **Extraction endpoints**:
   - `GET /api/documents/:id/units` — returns persisted `document_extracted_units` + structured `sourceLocation` scoped strictly to the authenticated owner.
   - `POST /api/documents/:id/retry` — re-queues a failed document version (`409` if a job is already active).
@@ -153,7 +153,7 @@ ViralLens validates, inspects, and stores multi-format uploads in private S3-com
 ### Format Support Honesty
 
 - **Upload, content validation & private storage implemented**: PDF, DOCX, DOC, TXT, RTF, ODT, XLSX, XLS, CSV, ODS, PPTX, PPT, ODP, HTML, HTM, XML, JSON, Markdown, EML, MSG, PNG, JPG, JPEG, TIFF, WEBP, JS, TS, JSX, TSX, PY, GO, JAVA, C, CPP, SQL, CSS.
-- **Extraction & retrieval status**: `extraction_status = 'pending'` (extraction adapters, OCR, chunking, embeddings, and RAG retrieval are deferred to Stages 6–8).
+- **Extraction & retrieval status**: Uploads start with `extraction_status = 'pending'` and are asynchronously extracted, OCR'd (when needed), chunked, embedded, and indexed into `pgvector` + PostgreSQL FTS by the background worker before becoming searchable.
 - **Security protections**: Blocks executables (PE/ELF/Mach-O/shebang), SVG XSS, VBA macro-enabled office files (`vbaProject.bin`), ZIP Slip path traversal, archive/decompression bombs (entry count, uncompressed size, and compression ratio caps via `yauzl` header inspection), XXE `<!ENTITY` declarations, binary NUL bytes in text files, and mismatched extension-vs-content payloads.
 
 ---
@@ -168,8 +168,116 @@ ViralLens uses **Clerk** (`@clerk/nextjs` on Next.js App Router and `@clerk/expr
 - **Non-UUID User IDs & Safe Legacy Migration**: Migration `0011_clerk_authentication.sql` drops the legacy `sessions` table, makes `password_hash` nullable, adds `auth_provider` (`clerk` | `legacy`) and `image_url`, converts `users.id` and all `user_id` ownership columns (`documents`, `document_versions`, `document_extracted_units`, `document_chunks`, `conversations`, `messages`, `citations`, `processing_jobs`, `deletion_jobs`) from `uuid` to `text` with `ON UPDATE CASCADE`, and atomically links legacy accounts when a matching **verified** email signs in through Clerk (refusing unverified email linking with `403`).
 - **Profile, Webhooks & Account Deletion**:
   - `/settings` (`/settings/[[...rest]]`) embeds Clerk's prebuilt `<UserProfile />` alongside ViralLens's self-service account deletion workflow (`DELETE /api/auth/account`).
-  - `POST /api/webhooks/clerk` verifies Svix signatures via `svix` `Webhook.verify` against raw JSON request bytes for `user.created`, `user.updated`, and `user.deleted`.
-  - Account deletion (from `/settings` or Clerk `user.deleted` webhook) deletes the Clerk user (when API-triggered), queues durable private S3/MinIO object cleanup (`deletion_jobs` with `scope = 'account'`), and hard-deletes all database records (`conversations`, `messages`, `citations`, `documents`, `document_versions`, `document_extracted_units`, `document_chunks`, `processing_jobs`, `users`).
+
+---
+
+## Repository Structure
+
+```text
+Virallens/
+├── apps/
+│   ├── web/                 # Next.js App Router frontend (Vercel target)
+│   └── api/                 # Express API + background worker entry point (src/worker.ts)
+├── packages/
+│   └── shared/              # Shared Zod schemas, format specs & TypeScript contracts
+├── docker/
+│   ├── Dockerfile.api       # Express API container (runs against root build context)
+│   └── Dockerfile.worker    # Persistent background worker container (runs against root build context)
+├── docs/                    # Architecture, QA/security audit, evaluation & deployment docs
+├── e2e/                     # Playwright end-to-end journey specs
+├── .agents/                 # Project Agent Skills
+├── .github/workflows/       # CI pipeline
+├── docker-compose.yml       # Local PostgreSQL (pgvector) + MinIO infrastructure
+├── pnpm-workspace.yaml      # pnpm workspace definition (apps/*, packages/*)
+├── package.json             # Root scripts & shared TypeScript/ESLint/Prettier tooling
+├── tsconfig.base.json       # Strict TypeScript compiler defaults
+├── render.yaml              # Render Blueprint for virallens-api + virallens-worker
+├── fly.api.toml             # Optional Fly.io API configuration
+├── fly.worker.toml          # Optional Fly.io worker configuration
+└── .env.example             # Environment variable template (no real secrets)
+```
+
+> **Note on worker placement**: The background worker (`apps/api/src/worker.ts`) lives inside `@virallens/api` because it shares database repositories, storage services, extraction adapters, chunking/embedding providers, and deletion cleanup logic with the API. It compiles to `apps/api/dist/worker.js` and deploys as its own independent worker process via `docker/Dockerfile.worker` and `render.yaml`.
+
+---
+
+## Local Development Setup
+
+### 1. Start Local Infrastructure (Docker Compose)
+
+```bash
+pnpm infra:up
+```
+
+This starts PostgreSQL 17 with `pgvector` (`virallens-postgres` on `POSTGRES_PORT`, default `5433`) and MinIO S3-compatible object storage (`virallens-minio` on ports `9000`/`9001`).
+
+### 2. Configure Environment & Run Migrations
+
+Copy `.env.example` to `.env`, fill in your Clerk keys and hosted AI provider key, then apply migrations:
+
+```bash
+pnpm install
+pnpm db:migrate
+```
+
+### 3. Run Frontend, Backend API & Background Worker
+
+- **Frontend (`http://localhost:3000`)**: `pnpm dev:web`
+- **Express API (`http://localhost:4000`)**: `pnpm dev:api`
+- **Combined Web + API**: `pnpm dev`
+- **Background Worker** (separate terminal): `pnpm dev:worker`
+
+---
+
+## Production Deployment Configuration
+
+### Vercel (Frontend — `apps/web`)
+
+Deploy **only** `@virallens/web` to Vercel (never the Express API or background worker):
+
+- **Root Directory**: `apps/web`
+- **Install Command** (in `apps/web/vercel.json`): `cd ../.. && pnpm install --frozen-lockfile --filter @virallens/web... --filter .`
+- **Build Command** (in `apps/web/vercel.json`): `cd ../.. && pnpm --filter @virallens/shared build && pnpm --filter @virallens/web build`
+- **Output Directory**: `.next`
+- **Required Frontend Environment Variable Names**:
+  - `NEXT_PUBLIC_APP_NAME`
+  - `NEXT_PUBLIC_API_URL` (HTTPS URL of the deployed Express API; `localhost` is rejected in Vercel preview/production)
+  - `API_INTERNAL_URL` (optional SSR/Server-Component API base URL; falls back to `NEXT_PUBLIC_API_URL`)
+  - `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` (`pk_live_...` in Vercel production)
+  - `CLERK_SECRET_KEY` (`sk_live_...` in Vercel production; server-only, never `NEXT_PUBLIC_`)
+  - `NEXT_PUBLIC_CLERK_SIGN_IN_URL`, `NEXT_PUBLIC_CLERK_SIGN_UP_URL`, `NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL`, `NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL`
+
+### Render (Express API + Background Worker — `render.yaml`)
+
+`render.yaml` defines two Docker services built from repository root (`.`):
+
+1. **`virallens-api`** (`type: web`, `./docker/Dockerfile.api`, `healthCheckPath: /ready`, `preDeployCommand: node apps/api/dist/db/migrate.js up`)
+   - Binds automatically to Render's injected `PORT` (falling back to `API_PORT` / `4000` locally)
+   - Security headers enabled (`TRUST_PROXY=1` behind Render's TLS proxy)
+2. **`virallens-worker`** (`type: worker`, `./docker/Dockerfile.worker`)
+   - Runs `node apps/api/dist/worker.js` persistently for ingestion, OCR, indexing, and durable storage cleanup
+
+- **Required Backend/Worker Environment Variable Names**:
+  - Core & Auth: `NODE_ENV`, `LOG_LEVEL`, `TRUST_PROXY`, `CORS_ORIGIN`, `DATABASE_URL`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `CLERK_JWT_KEY`, `CLERK_WEBHOOK_SECRET`
+  - Private Object Storage (Backblaze B2 / S3): `STORAGE_PROVIDER`, `STORAGE_ENDPOINT`, `STORAGE_REGION`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY_ID`, `STORAGE_SECRET_ACCESS_KEY`, `STORAGE_FORCE_PATH_STYLE`
+  - AI Providers: `AI_PROVIDER`, `LLM_MODEL`, `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS`, and provider secret (`GEMINI_API_KEY` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`)
+
+---
+
+## Build, Lint, Format & Test Commands
+
+```bash
+pnpm format:check     # Verify Prettier formatting across workspace
+pnpm format           # Auto-format workspace files
+pnpm typecheck        # Build @virallens/shared + run tsc --noEmit across packages
+pnpm lint             # Run ESLint across workspace packages
+pnpm build            # Production builds for @virallens/shared, @virallens/api, and @virallens/web
+pnpm test             # Run unit/module test suites across workspace packages
+pnpm test:e2e         # Run Playwright E2E journey scripts (requires running API, worker, DB & storage)
+```
+
+- `POST /api/webhooks/clerk` verifies Svix signatures via `svix` `Webhook.verify` against raw JSON request bytes for `user.created`, `user.updated`, and `user.deleted`.
+- Account deletion (from `/settings` or Clerk `user.deleted` webhook) deletes the Clerk user (when API-triggered), queues durable private S3/MinIO object cleanup (`deletion_jobs` with `scope = 'account'`), and hard-deletes all database records (`conversations`, `messages`, `citations`, `documents`, `document_versions`, `document_extracted_units`, `document_chunks`, `processing_jobs`, `users`).
 
 ### Authentication Environment Variables
 

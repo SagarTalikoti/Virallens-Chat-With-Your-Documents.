@@ -85,4 +85,16 @@ describe("health endpoints & env validation", () => {
       })
     ).toThrow(/Invalid environment configuration/);
   });
+
+  it("uses injected PORT over API_PORT when present", () => {
+    const parsed = parseEnv({
+      NODE_ENV: "development",
+      DATABASE_URL: "postgresql://user:pass@localhost:5432/virallens_test",
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_example",
+      CLERK_SECRET_KEY: "sk_test_example",
+      PORT: "10000",
+      API_PORT: "4000",
+    });
+    expect(parsed.API_PORT).toBe(10000);
+  });
 });

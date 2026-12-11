@@ -12,8 +12,6 @@ services:
         value: production
       - key: LOG_LEVEL
         value: info
-      - key: API_PORT
-        value: "4000"
       - key: TRUST_PROXY
         value: "1"
       - key: CORS_ORIGIN
