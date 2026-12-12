@@ -20,6 +20,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { FileTypeBadge, ViralLensLogo } from "@/components/brand-icons";
+import { RouteTransitionLoader } from "@/components/page-skeletons";
+import { PortalProvider } from "@/components/portal-context";
 import {
   deleteDocument,
   getAuthToken,
@@ -27,6 +29,7 @@ import {
   getDocumentDownloadEndpoint,
   listDocuments,
   prefetchDocumentPreview,
+  prefetchPdfBinary,
   seedDocumentsCache,
 } from "@/lib/api-client";
 
@@ -90,9 +93,14 @@ export function AppShell({
   );
   const [openMenuDocId, setOpenMenuDocId] = useState<string | null>(null);
   const [deletingDocId, setDeletingDocId] = useState<string | null>(null);
+  const [navigatingTarget, setNavigatingTarget] = useState<string | null>(null);
+
+  const resolvedFullBleed = fullBleed || pathname.startsWith("/workspace");
+  const resolvedAmbient = ambient || pathname === "/dashboard";
 
   useEffect(() => {
     setMobileOpen(false);
+    setNavigatingTarget(null);
   }, [pathname]);
 
   useEffect(() => {
@@ -106,8 +114,17 @@ export function AppShell({
         setSelectedRecentDocId(custom.detail.documentId);
       }
     };
+    const onDocsUpdated = () => {
+      void listDocuments({}, { bypassCache: true })
+        .then((res) => setRecentDocs(res.documents))
+        .catch(() => undefined);
+    };
     window.addEventListener("virallens:select-document", onSelectDoc);
-    return () => window.removeEventListener("virallens:select-document", onSelectDoc);
+    window.addEventListener("virallens:documents-updated", onDocsUpdated);
+    return () => {
+      window.removeEventListener("virallens:select-document", onSelectDoc);
+      window.removeEventListener("virallens:documents-updated", onDocsUpdated);
+    };
   }, []);
 
   useEffect(() => {
@@ -212,6 +229,12 @@ export function AppShell({
             key={item.href}
             href={item.href}
             prefetch
+            onClick={() => {
+              if (pathname !== item.href && !pathname.startsWith(`${item.href}/`)) {
+                setNavigatingTarget(item.href);
+              }
+              if (isMobile) setMobileOpen(false);
+            }}
             data-testid={`${isMobile ? "mobile" : "desktop"}-nav-${item.key}`}
             title={sidebarCollapsed && !isMobile ? item.label : undefined}
             className={`group relative flex items-center gap-2.5 overflow-hidden rounded-xl px-3 py-2.5 text-[13px] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
@@ -269,8 +292,19 @@ export function AppShell({
                 <div key={doc.id} className="group relative">
                   <Link
                     href={`/workspace?documentId=${encodeURIComponent(doc.id)}`}
-                    onMouseEnter={() => prefetchDocumentPreview(doc.id)}
-                    onFocus={() => prefetchDocumentPreview(doc.id)}
+                    prefetch
+                    onMouseEnter={() => {
+                      prefetchDocumentPreview(doc.id);
+                      if (doc.latestVersion.detectedFormat === "pdf") {
+                        prefetchPdfBinary(doc.id, doc.activeVersionId ?? doc.latestVersion.id);
+                      }
+                    }}
+                    onFocus={() => {
+                      prefetchDocumentPreview(doc.id);
+                      if (doc.latestVersion.detectedFormat === "pdf") {
+                        prefetchPdfBinary(doc.id, doc.activeVersionId ?? doc.latestVersion.id);
+                      }
+                    }}
                     onClick={(e) => {
                       if (pathname.startsWith("/workspace")) {
                         e.preventDefault();
@@ -287,8 +321,10 @@ export function AppShell({
                             detail: { documentId: doc.id },
                           })
                         );
-                      } else if (isMobile) {
-                        setMobileOpen(false);
+                      } else {
+                        setSelectedRecentDocId(doc.id);
+                        setNavigatingTarget("/workspace");
+                        if (isMobile) setMobileOpen(false);
                       }
                     }}
                     className={`flex items-start gap-2.5 rounded-xl px-2.5 py-2 pr-8 text-left transition-colors ${
@@ -522,17 +558,42 @@ export function AppShell({
       ) : null}
 
       {/* Main Content */}
-      <main
-        className={
-          fullBleed
-            ? "min-w-0 flex-1 bg-surface-shell lg:h-screen lg:overflow-hidden"
-            : ambient
-              ? "min-w-0 flex-1 vl-dashboard-ambient px-4 py-6 sm:px-6 lg:px-8 lg:py-8"
-              : "min-w-0 flex-1 bg-surface-shell px-4 py-6 sm:px-6 lg:px-8 lg:py-8"
-        }
-      >
-        <div className={fullBleed ? "h-full w-full" : "mx-auto max-w-5xl"}>{children}</div>
-      </main>
+      <PortalProvider value={{ user, documents: recentDocs }}>
+        <main
+          className={
+            resolvedFullBleed
+              ? "relative min-w-0 flex-1 bg-surface-shell lg:h-screen lg:overflow-hidden"
+              : resolvedAmbient
+                ? "relative min-w-0 flex-1 vl-dashboard-ambient px-4 py-6 sm:px-6 lg:px-8 lg:py-8"
+                : "relative min-w-0 flex-1 bg-surface-shell px-4 py-6 sm:px-6 lg:px-8 lg:py-8"
+          }
+        >
+          {navigatingTarget ? (
+            <>
+              <div
+                className="pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 overflow-hidden bg-transparent"
+                aria-hidden="true"
+              >
+                <div className="h-full w-1/2 vl-route-progress-bar" />
+              </div>
+              <div className="absolute inset-0 z-30 flex items-center justify-center bg-white/75 backdrop-blur-sm">
+                <RouteTransitionLoader
+                  label={
+                    navigatingTarget === "/workspace"
+                      ? "Opening Chat Workspace..."
+                      : navigatingTarget === "/settings"
+                        ? "Opening Settings..."
+                        : "Opening Home..."
+                  }
+                />
+              </div>
+            </>
+          ) : null}
+          <div className={resolvedFullBleed ? "h-full w-full" : "mx-auto max-w-5xl"}>
+            {children}
+          </div>
+        </main>
+      </PortalProvider>
     </div>
   );
 }

@@ -4,13 +4,18 @@ import { Suspense, useState } from "react";
 import { UserProfile, useClerk } from "@clerk/nextjs";
 import type { AuthUser } from "@virallens/shared";
 import { AlertCircle, AlertTriangle, CheckCircle2, Loader2, Trash2 } from "lucide-react";
+import { usePortalContext } from "@/components/portal-context";
 import { ApiRequestError, deleteAccount } from "@/lib/api-client";
 
-export function SettingsPanel({ user }: { user: AuthUser }) {
+export function SettingsPanel({ user }: { user?: AuthUser }) {
+  const portalCtx = usePortalContext();
+  const activeUser = user ?? portalCtx?.user;
   const clerk = useClerk();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  if (!activeUser) return null;
 
   async function handleDeleteAccount() {
     setError(null);
@@ -30,7 +35,7 @@ export function SettingsPanel({ user }: { user: AuthUser }) {
     }
   }
 
-  const initials = (user.name || user.email || "U").slice(0, 1).toUpperCase();
+  const initials = (activeUser.name || activeUser.email || "U").slice(0, 1).toUpperCase();
 
   return (
     <div className="space-y-6 animate-vl-fade-up">
@@ -45,7 +50,7 @@ export function SettingsPanel({ user }: { user: AuthUser }) {
                 className="truncate text-lg font-bold tracking-tight text-ink-primary"
                 data-testid="settings-user-name"
               >
-                {user.name}
+                {activeUser.name}
               </h1>
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-status-success">
                 <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
@@ -53,14 +58,14 @@ export function SettingsPanel({ user }: { user: AuthUser }) {
               </span>
             </div>
             <p className="truncate text-xs text-ink-secondary" data-testid="settings-user-email">
-              {user.email}
+              {activeUser.email}
             </p>
           </div>
         </div>
 
         <p className="text-xs text-ink-secondary tabular-nums">
           Joined{" "}
-          {new Date(user.createdAt).toLocaleDateString("en-US", {
+          {new Date(activeUser.createdAt).toLocaleDateString("en-US", {
             month: "short",
             day: "numeric",
             year: "numeric",

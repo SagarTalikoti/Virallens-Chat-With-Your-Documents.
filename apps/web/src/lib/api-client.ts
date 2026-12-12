@@ -51,6 +51,8 @@ const DOCUMENT_LIST_CACHE_TTL_MS = 20_000;
 const CONVERSATION_LIST_CACHE_TTL_MS = 20_000;
 const PREVIEW_CACHE_TTL_MS = 90_000;
 const MAX_CACHED_PREVIEWS = 20;
+const MAX_CACHED_PDFS = 8;
+const MAX_CACHED_PDF_BYTES = 40 * 1024 * 1024;
 
 let cachedDocumentList: { data: DocumentListResponse; cachedAt: number } | null = null;
 let inflightDocumentList: Promise<DocumentListResponse> | null = null;
@@ -60,6 +62,10 @@ let inflightConversationList: Promise<ConversationListResponse> | null = null;
 
 const previewCache = new Map<string, { data: DocumentPreviewResponse; cachedAt: number }>();
 const inflightPreviews = new Map<string, Promise<DocumentPreviewResponse>>();
+
+const pdfBinaryCache = new Map<string, Uint8Array>();
+const inflightPdfBinaries = new Map<string, Promise<Uint8Array>>();
+let pdfBinaryCacheTotalBytes = 0;
 
 function buildPreviewCacheKey(documentId: string, versionId?: string): string {
   return `${documentId}:${versionId ?? "active"}`;
@@ -87,6 +93,12 @@ export function seedConversationsCache(conversations: ConversationSummary[]): vo
   };
 }
 
+export function getCachedConversationsList(): ConversationSummary[] | null {
+  if (typeof window === "undefined" || !cachedConversationList) return null;
+  if (Date.now() - cachedConversationList.cachedAt > CONVERSATION_LIST_CACHE_TTL_MS) return null;
+  return cachedConversationList.data.conversations;
+}
+
 export function getCachedDocumentPreview(
   documentId: string,
   versionId?: string
@@ -105,11 +117,19 @@ export function invalidateDocumentCaches(documentId?: string): void {
   cachedDocumentList = null;
   if (!documentId) {
     previewCache.clear();
+    pdfBinaryCache.clear();
+    pdfBinaryCacheTotalBytes = 0;
     return;
   }
   for (const key of previewCache.keys()) {
     if (key.startsWith(`${documentId}:`)) {
       previewCache.delete(key);
+    }
+  }
+  for (const [key, buf] of pdfBinaryCache.entries()) {
+    if (key.includes(`/documents/${documentId}/`)) {
+      pdfBinaryCacheTotalBytes = Math.max(0, pdfBinaryCacheTotalBytes - buf.byteLength);
+      pdfBinaryCache.delete(key);
     }
   }
 }
@@ -551,6 +571,68 @@ export function prefetchDocumentPreview(documentId: string, versionId?: string):
   if (typeof window === "undefined" || !documentId) return;
   if (getCachedDocumentPreview(documentId, versionId)) return;
   void getDocumentPreview(documentId, versionId).catch(() => undefined);
+}
+
+export async function fetchPdfBinaryCached(contentUrl: string): Promise<Uint8Array> {
+  if (typeof window !== "undefined") {
+    const cached = pdfBinaryCache.get(contentUrl);
+    if (cached) {
+      // Return an independent copy so PDF.js transferring the buffer to its worker does not detach cache
+      return cached.slice();
+    }
+    const inflight = inflightPdfBinaries.get(contentUrl);
+    if (inflight) {
+      const bytes = await inflight;
+      return bytes.slice();
+    }
+  }
+
+  const req = (async () => {
+    const token = await getAuthToken();
+    const res = await fetch(contentUrl, {
+      credentials: "include",
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    });
+    if (!res.ok) {
+      throw new Error(`Unable to fetch PDF content (${res.status}).`);
+    }
+    const arrayBuffer = await res.arrayBuffer();
+    const bytes = new Uint8Array(arrayBuffer);
+
+    if (typeof window !== "undefined" && bytes.byteLength <= MAX_CACHED_PDF_BYTES / 2) {
+      while (
+        pdfBinaryCache.size >= MAX_CACHED_PDFS ||
+        pdfBinaryCacheTotalBytes + bytes.byteLength > MAX_CACHED_PDF_BYTES
+      ) {
+        const oldestKey = pdfBinaryCache.keys().next().value;
+        if (!oldestKey) break;
+        const removed = pdfBinaryCache.get(oldestKey);
+        pdfBinaryCache.delete(oldestKey);
+        if (removed) {
+          pdfBinaryCacheTotalBytes = Math.max(0, pdfBinaryCacheTotalBytes - removed.byteLength);
+        }
+      }
+      pdfBinaryCache.set(contentUrl, bytes);
+      pdfBinaryCacheTotalBytes += bytes.byteLength;
+    }
+
+    return bytes;
+  })().finally(() => {
+    inflightPdfBinaries.delete(contentUrl);
+  });
+
+  if (typeof window !== "undefined") {
+    inflightPdfBinaries.set(contentUrl, req);
+  }
+  const bytes = await req;
+  return bytes.slice();
+}
+
+export function prefetchPdfBinary(documentId: string, versionId?: string): void {
+  if (typeof window === "undefined" || !documentId) return;
+  const contentUrl = getDocumentInlineContentUrl(documentId, versionId);
+  if (pdfBinaryCache.has(contentUrl)) return;
+  void fetchPdfBinaryCached(contentUrl).catch(() => undefined);
 }
 
 export async function getDocumentStatus(documentId: string): Promise<DocumentStatusResponse> {

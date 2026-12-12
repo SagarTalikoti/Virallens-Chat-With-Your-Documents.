@@ -34,7 +34,9 @@ import {
   ApiRequestError,
   askRagQuestion,
   getAuthToken,
+  getCachedConversationsList,
   getCachedDocumentPreview,
+  getCachedDocumentsList,
   getConversationDetail,
   getDocumentDownloadEndpoint,
   getDocumentInlineContentUrl,
@@ -48,14 +50,15 @@ import {
 import { AssistantAvatar, ViralLensWordmark } from "./brand-icons";
 import { ThinkingDotsLottie } from "./lottie-animations";
 import { DocumentViewerSkeleton } from "./page-skeletons";
+import { usePortalContext } from "./portal-context";
 import { RichMessageContent } from "./rich-message-text";
 import { LenisScrollContainer } from "./smooth-scroll-provider";
 import { NonPdfViewer } from "./viewers/non-pdf-viewer";
 import { PdfViewer } from "./viewers/pdf-viewer";
 
 export interface RagWorkspaceProps {
-  initialDocuments: DocumentListItem[];
-  initialConversations: ConversationSummary[];
+  initialDocuments?: DocumentListItem[];
+  initialConversations?: ConversationSummary[];
   initialDocumentId?: string | null;
   initialConversationId?: string | null;
 }
@@ -84,7 +87,12 @@ export function RagWorkspace({
   initialDocumentId,
   initialConversationId,
 }: RagWorkspaceProps) {
-  const [documents, setDocuments] = useState<DocumentListItem[]>(initialDocuments);
+  const portalCtx = usePortalContext();
+  const resolvedInitialDocs =
+    initialDocuments ?? portalCtx?.documents ?? getCachedDocumentsList() ?? [];
+  const resolvedInitialConvs = initialConversations ?? getCachedConversationsList() ?? [];
+
+  const [documents, setDocuments] = useState<DocumentListItem[]>(resolvedInitialDocs);
   const readyDocs = documents.filter(
     (d) =>
       (d.activeVersion?.processingStage === "ready" &&
@@ -94,9 +102,9 @@ export function RagWorkspace({
   );
 
   const [selectedDocId, setSelectedDocId] = useState<string>(
-    initialDocumentId && initialDocuments.some((d) => d.id === initialDocumentId)
+    initialDocumentId && resolvedInitialDocs.some((d) => d.id === initialDocumentId)
       ? initialDocumentId
-      : (readyDocs[0]?.id ?? initialDocuments[0]?.id ?? "")
+      : (initialDocumentId ?? readyDocs[0]?.id ?? resolvedInitialDocs[0]?.id ?? "")
   );
   const [scopeMode, setScopeMode] = useState<"selected" | "multi" | "all">(
     initialDocumentId ? "selected" : "all"
@@ -106,7 +114,7 @@ export function RagWorkspace({
   );
   const [showScopeFilter, setShowScopeFilter] = useState(false);
 
-  const [conversations, setConversations] = useState<ConversationSummary[]>(initialConversations);
+  const [conversations, setConversations] = useState<ConversationSummary[]>(resolvedInitialConvs);
   const prevInitialDocIdRef = useRef<string | null | undefined>(initialDocumentId);
 
   const switchActiveDocument = useCallback((docId: string) => {
@@ -119,18 +127,30 @@ export function RagWorkspace({
   }, []);
 
   useEffect(() => {
-    if (initialDocuments.length > 0) {
+    if (initialDocuments && initialDocuments.length > 0) {
       setDocuments(initialDocuments);
       seedDocumentsCache(initialDocuments);
+    } else if (portalCtx?.documents && portalCtx.documents.length > 0) {
+      setDocuments((prev) => (prev.length > 0 ? prev : portalCtx.documents));
     }
-  }, [initialDocuments]);
+  }, [initialDocuments, portalCtx?.documents]);
 
   useEffect(() => {
-    if (initialConversations.length > 0) {
+    if (initialConversations && initialConversations.length > 0) {
       setConversations(initialConversations);
       seedConversationsCache(initialConversations);
     }
   }, [initialConversations]);
+
+  // Keep AppShell sidebar selection highlighted in sync with active workspace document
+  useEffect(() => {
+    if (!selectedDocId) return;
+    window.dispatchEvent(
+      new CustomEvent("virallens:select-document", {
+        detail: { documentId: selectedDocId },
+      })
+    );
+  }, [selectedDocId]);
 
   // Sync URL/prop changes when switching recent documents cleanly
   useEffect(() => {
@@ -154,11 +174,23 @@ export function RagWorkspace({
   }, [switchActiveDocument]);
 
   useEffect(() => {
-    if (initialDocuments.length > 0 && initialConversations.length > 0) {
+    const hasDocs = resolvedInitialDocs.length > 0;
+    const hasConvs = resolvedInitialConvs.length > 0;
+    if (hasDocs && hasConvs) {
       return;
     }
     let cancelled = false;
-    void Promise.all([listDocuments(), listConversations()])
+    void Promise.all([
+      hasDocs
+        ? Promise.resolve({ documents: resolvedInitialDocs, total: resolvedInitialDocs.length })
+        : listDocuments(),
+      hasConvs
+        ? Promise.resolve({
+            conversations: resolvedInitialConvs,
+            total: resolvedInitialConvs.length,
+          })
+        : listConversations(),
+    ])
       .then(([docsRes, convRes]) => {
         if (cancelled) return;
         setDocuments(docsRes.documents);
@@ -174,7 +206,7 @@ export function RagWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [initialDocuments.length, initialConversations.length]);
+  }, []);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(
     initialConversationId ?? null
   );
@@ -592,12 +624,35 @@ export function RagWorkspace({
     }
   }
 
+  const selectedDocMeta = documents.find((d) => d.id === selectedDocId) ?? null;
+  const optimisticPdfVersionId =
+    !activeCitation && selectedDocMeta && selectedDocMeta.latestVersion.detectedFormat === "pdf"
+      ? (selectedDocMeta.activeVersionId ?? selectedDocMeta.latestVersion.id)
+      : null;
+  const activeHeaderDoc = preview
+    ? {
+        title: preview.title,
+        detectedFormat: preview.detectedFormat,
+        versionNumber: preview.versionNumber,
+        isActiveVersion: preview.isActiveVersion,
+      }
+    : optimisticPdfVersionId && selectedDocMeta
+      ? {
+          title: selectedDocMeta.title,
+          detectedFormat: selectedDocMeta.latestVersion.detectedFormat,
+          versionNumber:
+            selectedDocMeta.activeVersion?.versionNumber ??
+            selectedDocMeta.latestVersion.versionNumber,
+          isActiveVersion: true,
+        }
+      : null;
+
   return (
     <div className="flex min-h-0 w-full max-w-full flex-1 flex-col overflow-x-hidden bg-surface-page lg:h-full">
       {/* Compact Mobile Tab Bar (< lg) */}
       <div className="flex items-center justify-between border-b border-line-subtle bg-surface-page px-3 py-2 lg:hidden">
         <span className="truncate text-xs font-semibold text-ink-primary">
-          {preview?.title ?? "Workspace"}
+          {activeHeaderDoc?.title ?? "Workspace"}
         </span>
         <div className="flex rounded-lg border border-line-subtle bg-surface-secondary p-0.5">
           <button
@@ -639,30 +694,33 @@ export function RagWorkspace({
           }`}
         >
           {/* Slim Single-Row Document Header */}
-          {preview ? (
+          {activeHeaderDoc ? (
             <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-line-subtle bg-surface-page px-3.5 text-xs">
               <div className="flex min-w-0 items-center gap-2">
                 <FileText className="h-3.5 w-3.5 shrink-0 text-ink-secondary" aria-hidden="true" />
-                <span className="truncate font-semibold text-ink-primary">{preview.title}</span>
+                <span className="truncate font-semibold text-ink-primary">
+                  {activeHeaderDoc.title}
+                </span>
                 <span className="shrink-0 rounded bg-surface-secondary px-1.5 py-0.5 text-[10px] font-medium uppercase text-ink-secondary">
-                  {preview.detectedFormat}
+                  {activeHeaderDoc.detectedFormat}
                 </span>
                 <span
                   data-testid="viewer-version-badge"
                   className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                    preview.isActiveVersion
+                    activeHeaderDoc.isActiveVersion
                       ? "bg-emerald-50 text-status-success"
                       : "bg-amber-50 text-status-warning"
                   }`}
                 >
-                  v{preview.versionNumber}
+                  v{activeHeaderDoc.versionNumber}
                 </span>
               </div>
 
               <button
                 type="button"
                 onClick={() => void handleDownloadActivePreview()}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-line-subtle px-2.5 py-1 text-[11px] font-medium text-ink-primary transition-colors hover:bg-surface-secondary"
+                disabled={!preview}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-line-subtle px-2.5 py-1 text-[11px] font-medium text-ink-primary transition-colors hover:bg-surface-secondary disabled:opacity-50"
               >
                 <Download className="h-3 w-3" aria-hidden="true" />
                 <span>Download</span>
@@ -675,20 +733,48 @@ export function RagWorkspace({
             data-lenis-prevent="true"
             className="min-h-0 flex-1 overflow-hidden bg-surface-secondary"
           >
-            {previewLoading || citationLoading ? (
-              <DocumentViewerSkeleton />
-            ) : activeCitation?.isDeletedDocument ? (
+            {activeCitation?.isDeletedDocument ? (
               <div className="mx-auto mt-10 max-w-md rounded-xl border border-amber-200 bg-amber-50 p-5 text-xs text-ink-primary">
                 <p className="font-semibold text-status-warning">Source document deleted</p>
                 <p className="mt-1 text-ink-secondary">
                   This document was deleted and cannot be opened in the viewer.
                 </p>
               </div>
-            ) : previewError ? (
+            ) : previewError && !optimisticPdfVersionId ? (
               <div className="mx-auto mt-10 max-w-md rounded-xl border border-red-200 bg-red-50 p-5 text-xs text-status-error">
                 {previewError}
               </div>
-            ) : !preview ? (
+            ) : preview ? (
+              preview.detectedFormat === "pdf" ? (
+                <PdfViewer
+                  key={preview.versionId}
+                  contentUrl={getDocumentInlineContentUrl(preview.documentId, preview.versionId)}
+                  documentTitle={preview.title}
+                  targetPage={effectiveTargetPage}
+                  highlightExcerpt={null}
+                  units={preview.units}
+                />
+              ) : (
+                <NonPdfViewer
+                  key={preview.versionId}
+                  preview={preview}
+                  contentUrl={getDocumentInlineContentUrl(preview.documentId, preview.versionId)}
+                  targetLocation={effectiveTargetLocation}
+                  highlightExcerpt={null}
+                />
+              )
+            ) : optimisticPdfVersionId && selectedDocMeta ? (
+              <PdfViewer
+                key={optimisticPdfVersionId}
+                contentUrl={getDocumentInlineContentUrl(selectedDocMeta.id, optimisticPdfVersionId)}
+                documentTitle={selectedDocMeta.title}
+                targetPage={effectiveTargetPage}
+                highlightExcerpt={null}
+                units={[]}
+              />
+            ) : previewLoading || citationLoading ? (
+              <DocumentViewerSkeleton />
+            ) : (
               <div className="flex h-full flex-col items-center justify-center p-8 text-center">
                 <BookOpen className="h-8 w-8 text-ink-secondary/70" aria-hidden="true" />
                 <p className="mt-3 text-sm font-medium text-ink-primary">No document selected</p>
@@ -696,23 +782,6 @@ export function RagWorkspace({
                   Choose a document from the top selector or upload a file from Home.
                 </p>
               </div>
-            ) : preview.detectedFormat === "pdf" ? (
-              <PdfViewer
-                key={preview.versionId}
-                contentUrl={getDocumentInlineContentUrl(preview.documentId, preview.versionId)}
-                documentTitle={preview.title}
-                targetPage={effectiveTargetPage}
-                highlightExcerpt={null}
-                units={preview.units}
-              />
-            ) : (
-              <NonPdfViewer
-                key={preview.versionId}
-                preview={preview}
-                contentUrl={getDocumentInlineContentUrl(preview.documentId, preview.versionId)}
-                targetLocation={effectiveTargetLocation}
-                highlightExcerpt={null}
-              />
             )}
           </div>
         </section>
@@ -998,34 +1067,36 @@ export function RagWorkspace({
             <label htmlFor="rag-question-input" className="sr-only">
               Ask a question about your documents
             </label>
-            <div className="rounded-[24px] border border-[#DFE4F0] vl-liquid-surface px-4 pb-3 pt-3.5 shadow-[0_10px_32px_rgba(15,23,42,0.06)] transition-all duration-200 focus-within:border-[#4312EE]/50 focus-within:shadow-[0_14px_38px_rgba(67,18,238,0.1)] focus-within:ring-4 focus-within:ring-[#4312EE]/10">
-              <textarea
-                ref={textareaRef}
-                id="rag-question-input"
-                rows={1}
-                value={question}
-                onChange={(e) => setQuestion(e.target.value)}
-                onKeyDown={handleKeyDown}
-                placeholder="Ask anything about your document..."
-                className="min-h-[44px] max-h-[156px] w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-ink-primary placeholder:text-ink-secondary/75 focus:outline-none"
-              />
-              <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#ECEFF6] pt-2.5">
-                <span className="truncate text-[11px] text-ink-secondary/80">
-                  Enter to send · Shift+Enter for new line
-                </span>
+            <div className="vl-travel-border-composer shadow-[0_10px_32px_rgba(15,23,42,0.06)] transition-shadow duration-200 focus-within:shadow-[0_14px_38px_rgba(67,18,238,0.12)]">
+              <div className="rounded-[22.5px] bg-white/95 px-4 pb-3 pt-3.5 backdrop-blur-xl">
+                <textarea
+                  ref={textareaRef}
+                  id="rag-question-input"
+                  rows={1}
+                  value={question}
+                  onChange={(e) => setQuestion(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                  placeholder="Ask anything about your document..."
+                  className="min-h-[44px] max-h-[156px] w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-ink-primary placeholder:text-ink-secondary/75 focus:outline-none"
+                />
+                <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#ECEFF6] pt-2.5">
+                  <span className="truncate text-[11px] text-ink-secondary/80">
+                    Enter to send · Shift+Enter for new line
+                  </span>
 
-                <button
-                  type="submit"
-                  disabled={asking || question.trim().length < 2}
-                  aria-label="Send question"
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-vl-gradient text-white shadow-[0_4px_14px_rgba(67,18,238,0.28)] transition-all hover:scale-105 disabled:opacity-35 disabled:hover:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4312EE] focus-visible:ring-offset-1"
-                >
-                  {asking ? (
-                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <ArrowUp className="h-4 w-4" aria-hidden="true" />
-                  )}
-                </button>
+                  <button
+                    type="submit"
+                    disabled={asking || question.trim().length < 2}
+                    aria-label="Send question"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-vl-gradient text-white shadow-[0_4px_14px_rgba(67,18,238,0.28)] transition-all hover:scale-105 disabled:opacity-35 disabled:hover:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4312EE] focus-visible:ring-offset-1"
+                  >
+                    {asking ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <ArrowUp className="h-4 w-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
               </div>
             </div>
           </form>

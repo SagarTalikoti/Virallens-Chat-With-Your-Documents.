@@ -1,4 +1,4 @@
-import { ViralLensLogo } from "@/components/brand-icons";
+import { ViralLensLogo, ViralLensRoundMark } from "@/components/brand-icons";
 
 function SidebarSkeleton({ activeKey }: { activeKey: "dashboard" | "workspace" | "settings" }) {
   return (
@@ -60,6 +60,25 @@ function MobileHeaderSkeleton() {
       <ViralLensLogo />
       <div className="h-9 w-9 animate-pulse rounded-lg border border-line-subtle bg-surface-secondary" />
     </header>
+  );
+}
+
+export function RouteTransitionLoader({ label = "Loading view..." }: { label?: string }) {
+  return (
+    <div
+      className="flex min-h-[260px] flex-1 flex-col items-center justify-center p-8 text-center animate-vl-fade-up"
+      aria-busy="true"
+      aria-label={label}
+    >
+      <div className="relative flex h-14 w-14 items-center justify-center">
+        <span
+          className="absolute inset-0 rounded-full border-2 border-[#E6E9F6] border-t-[#4312EE] border-r-[#0EA5E9] animate-vl-ring-spin"
+          aria-hidden="true"
+        />
+        <ViralLensRoundMark size={30} />
+      </div>
+      <p className="mt-3 text-xs font-medium text-ink-secondary">{label}</p>
+    </div>
   );
 }
 

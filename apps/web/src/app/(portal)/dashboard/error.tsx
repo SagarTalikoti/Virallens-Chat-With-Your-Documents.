@@ -10,8 +10,8 @@ export default function DashboardError({
   reset: () => void;
 }) {
   return (
-    <main className="flex min-h-screen items-center justify-center bg-surface-page px-6">
-      <div className="w-full max-w-md rounded-lg border border-line-subtle bg-surface-page p-6">
+    <main className="flex min-h-[60vh] items-center justify-center px-6">
+      <div className="w-full max-w-md rounded-2xl border border-line-subtle bg-surface-page p-6">
         <div className="flex items-center gap-2.5 text-status-error">
           <AlertTriangle className="h-5 w-5" aria-hidden="true" />
           <h1 className="text-base font-semibold text-ink-primary">Unable to load dashboard</h1>

@@ -14,11 +14,12 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { getAuthToken } from "@/lib/api-client";
+import type * as PdfJsModule from "pdfjs-dist";
+import { getAuthToken, fetchPdfBinaryCached } from "@/lib/api-client";
 import { DocumentViewerSkeleton } from "@/components/page-skeletons";
 
-let cachedPdfjsPromise: Promise<typeof import("pdfjs-dist")> | null = null;
-function getPdfJsModule(): Promise<typeof import("pdfjs-dist")> {
+let cachedPdfjsPromise: Promise<typeof PdfJsModule> | null = null;
+function getPdfJsModule(): Promise<typeof PdfJsModule> {
   if (!cachedPdfjsPromise) {
     cachedPdfjsPromise = import("pdfjs-dist").then((pdfjs) => {
       pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
@@ -169,7 +170,7 @@ function PdfPageCanvas({
       ref={setRef}
       data-page-number={pageNumber}
       data-testid={`pdf-page-container-${pageNumber}`}
-      className={`relative mx-auto overflow-hidden rounded-lg border border-line-subtle/90 bg-surface-page shadow-[0_3px_14px_rgba(15,23,42,0.07)] ${
+      className={`relative mx-auto w-fit rounded-lg border border-line-subtle/90 bg-surface-page shadow-[0_3px_14px_rgba(15,23,42,0.07)] ${
         isSlideMode ? "" : "scroll-mt-4"
       }`}
     >
@@ -194,7 +195,7 @@ function PdfPageCanvas({
         <canvas
           ref={canvasRef}
           aria-label={`${documentTitle} page ${pageNumber}`}
-          className="block"
+          className="block max-w-none"
         />
       )}
     </div>
@@ -217,6 +218,10 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
   const [manualZoom, setManualZoom] = useState<number>(1.0);
   const [autoFitScale, setAutoFitScale] = useState<number>(1.0);
   const [basePageWidth, setBasePageWidth] = useState<number>(612);
+  const fitModeRef = useRef(fitMode);
+  const autoFitScaleRef = useRef(autoFitScale);
+  fitModeRef.current = fitMode;
+  autoFitScaleRef.current = autoFitScale;
 
   const [loadingDoc, setLoadingDoc] = useState<boolean>(true);
   const [renderedPages, setRenderedPages] = useState<Set<number>>(() => new Set());
@@ -294,6 +299,38 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
     return () => observer.disconnect();
   }, [basePageWidth, showPageRail]);
 
+  // Isolate Ctrl/Cmd+Wheel and trackpad pinch zoom strictly to the PDF viewer, not the website
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+
+    const handleWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        const delta = event.deltaY < 0 ? 0.12 : -0.12;
+        setFitMode("manual");
+        setManualZoom((prev) => {
+          const base = fitModeRef.current === "auto" ? autoFitScaleRef.current : prev;
+          return Math.min(2.6, Math.max(0.5, Number((base + delta).toFixed(2))));
+        });
+      }
+    };
+
+    const handleGesture = (event: Event) => {
+      event.preventDefault();
+    };
+
+    container.addEventListener("wheel", handleWheel, { passive: false });
+    container.addEventListener("gesturestart", handleGesture, { passive: false });
+    container.addEventListener("gesturechange", handleGesture, { passive: false });
+    return () => {
+      container.removeEventListener("wheel", handleWheel);
+      container.removeEventListener("gesturestart", handleGesture);
+      container.removeEventListener("gesturechange", handleGesture);
+    };
+  }, []);
+
   // Load and cache PDFDocumentProxy per contentUrl
   useEffect(() => {
     let cancelled = false;
@@ -307,14 +344,23 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
       setTextLayerByPage({});
 
       try {
-        const pdfjs = await getPdfJsModule();
+        const [pdfjs, pdfBytes] = await Promise.all([
+          getPdfJsModule(),
+          fetchPdfBinaryCached(contentUrl).catch(() => null),
+        ]);
+        if (cancelled) return;
 
-        const token = await getAuthToken();
-        const loadingTask = pdfjs.getDocument({
-          url: contentUrl,
-          withCredentials: true,
-          httpHeaders: token ? { Authorization: `Bearer ${token}` } : undefined,
-        });
+        let loadingTask;
+        if (pdfBytes) {
+          loadingTask = pdfjs.getDocument({ data: pdfBytes });
+        } else {
+          const token = await getAuthToken();
+          loadingTask = pdfjs.getDocument({
+            url: contentUrl,
+            withCredentials: true,
+            httpHeaders: token ? { Authorization: `Bearer ${token}` } : undefined,
+          });
+        }
         cleanupTask = () => loadingTask.destroy();
 
         const loadedDoc = await loadingTask.promise;
@@ -575,7 +621,8 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
         <div
           ref={scrollContainerRef}
           data-lenis-prevent="true"
-          className="min-h-0 flex-1 overflow-auto overscroll-contain p-4"
+          style={{ touchAction: "pan-x pan-y" }}
+          className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain p-4"
         >
           {pdfError ? (
             <div className="mx-auto my-8 max-w-md rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-status-error">

@@ -44,6 +44,24 @@
   }
 }
 
+@keyframes vl-ring-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes vl-route-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  50% {
+    transform: translateX(35%);
+  }
+  100% {
+    transform: translateX(120%);
+  }
+}
+
 @keyframes vl-float {
   0%,
   100% {
@@ -141,8 +159,37 @@
     animation: vl-border-spin 6.5s linear infinite;
   }
 
+  .vl-travel-border-composer {
+    position: relative;
+    border-radius: 24px;
+    padding: 1.5px;
+    background-color: #dfe4f0;
+    background-image: conic-gradient(
+      from var(--vl-border-angle, 0deg),
+      rgba(222, 227, 242, 0.9) 0deg,
+      rgba(222, 227, 242, 0.9) 288deg,
+      rgba(99, 102, 241, 0.35) 318deg,
+      rgba(79, 70, 229, 0.92) 340deg,
+      rgba(14, 165, 233, 0.95) 352deg,
+      rgba(222, 227, 242, 0.9) 360deg
+    );
+    animation: vl-border-spin 6.5s linear infinite;
+  }
+
+  .vl-route-progress-bar {
+    background-image: linear-gradient(90deg, #5d2bf5 0%, #4312ee 50%, #0ea5e9 100%);
+    animation: vl-route-slide 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+
+  .animate-vl-ring-spin {
+    animation: vl-ring-spin 1.6s linear infinite;
+  }
+
   @media (prefers-reduced-motion: reduce) {
-    .vl-travel-border {
+    .vl-travel-border,
+    .vl-travel-border-composer,
+    .animate-vl-ring-spin,
+    .vl-route-progress-bar {
       animation: none;
     }
   }

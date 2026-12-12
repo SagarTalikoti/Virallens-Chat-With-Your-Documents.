@@ -6,21 +6,29 @@ import {
   AlertCircle,
   ArrowRight,
   BarChart2,
+  Check,
   Code2,
+  Cpu,
+  FileSearch,
   FileSpreadsheet,
   FileText,
   Image as ImageIcon,
+  Network,
   RotateCcw,
   Upload,
+  Zap,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FileTypeBadge } from "@/components/brand-icons";
-import { PreparingDocLottie } from "@/components/lottie-animations";
+import { FileTypeBadge, ViralLensLogo } from "@/components/brand-icons";
+import { usePortalContext } from "@/components/portal-context";
 import {
   ApiRequestError,
+  getCachedDocumentsList,
   getDocumentStatus,
+  listDeletionJobs,
+  listDocuments,
   retryDeletionJob,
   retryDocumentExtraction,
   uploadDocumentWithProgress,
@@ -33,22 +41,35 @@ type UploadPhase = "idle" | "uploading" | "preparing" | "error";
 interface UploadTrackState {
   phase: UploadPhase;
   filename: string;
+  fileSizeBytes: number;
   documentId: string | null;
   progressPct: number;
   stage: ProcessingStage | null;
   errorMessage: string | null;
 }
 
-const STAGE_MESSAGES: Record<ProcessingStage, string> = {
-  uploaded: "Queued for extraction...",
-  extracting_text: "Extracting document content...",
-  processing_pages: "Mapping pages & tables...",
-  chunking: "Organizing document sections...",
-  generating_embeddings: "Building semantic index...",
-  indexing: "Finalizing workspace...",
-  ready: "Opening Chat Workspace...",
-  failed: "Processing failed.",
+const STAGE_PROGRESS_PCT: Record<ProcessingStage, number> = {
+  uploaded: 42,
+  extracting_text: 56,
+  processing_pages: 68,
+  chunking: 78,
+  generating_embeddings: 88,
+  indexing: 95,
+  ready: 100,
+  failed: 100,
 };
+
+function formatFileSize(bytes: number): string {
+  if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function getFileExtensionTag(filename: string): string {
+  const parts = filename.split(".");
+  const ext = parts.length > 1 ? parts[parts.length - 1]?.trim().toUpperCase() : "";
+  return ext && ext.length <= 5 ? ext : "DOC";
+}
 
 function DocumentStackGraphic({ active = false }: { active?: boolean }) {
   return (
@@ -84,31 +105,291 @@ function DocumentStackGraphic({ active = false }: { active?: boolean }) {
   );
 }
 
+function DocumentProcessingCard({ state }: { state: UploadTrackState }) {
+  const effectivePct =
+    state.phase === "uploading"
+      ? Math.max(8, Math.min(35, Math.round(state.progressPct * 0.35)))
+      : state.stage
+        ? STAGE_PROGRESS_PCT[state.stage]
+        : 45;
+
+  const isUploadDone = state.phase === "preparing";
+  const isExtracting =
+    state.stage === "uploaded" ||
+    state.stage === "extracting_text" ||
+    state.stage === "processing_pages";
+  const isExtractDone =
+    state.stage === "chunking" ||
+    state.stage === "generating_embeddings" ||
+    state.stage === "indexing" ||
+    state.stage === "ready";
+  const isIndexing =
+    state.stage === "chunking" ||
+    state.stage === "generating_embeddings" ||
+    state.stage === "indexing";
+  const isReady = state.stage === "ready";
+
+  const extTag = getFileExtensionTag(state.filename);
+  const statusBadgeText = isReady
+    ? "Ready to open"
+    : state.phase === "uploading"
+      ? "Uploading document"
+      : state.stage
+        ? PROCESSING_STAGE_LABELS[state.stage]
+        : "Processing document";
+
+  const stepItems = [
+    {
+      label: "Upload",
+      done: isUploadDone,
+      active: state.phase === "uploading",
+      icon: Upload,
+    },
+    {
+      label: "Extract text",
+      done: isExtractDone,
+      active: isUploadDone && isExtracting,
+      icon: Cpu,
+    },
+    {
+      label: "Index content",
+      done: isReady,
+      active: isIndexing,
+      icon: FileSearch,
+    },
+    {
+      label: "Ready to use",
+      done: isReady,
+      active: false,
+      icon: Check,
+    },
+  ];
+
+  const subTasks = [
+    {
+      label: "Uploading & validating",
+      done: isUploadDone,
+      icon: Zap,
+    },
+    {
+      label: "Extracting text & layout",
+      done: isExtractDone,
+      icon: FileText,
+    },
+    {
+      label: "Building knowledge index",
+      done: isReady,
+      icon: Network,
+    },
+  ];
+
+  return (
+    <div className="mx-auto max-w-[680px] vl-travel-border shadow-[0_24px_60px_rgba(67,18,238,0.12),0_4px_20px_rgba(15,23,42,0.05)] animate-vl-fade-up">
+      <div
+        data-testid="home-preparing-state"
+        className="relative overflow-hidden rounded-[26.5px] bg-gradient-to-b from-white via-[#FAF9FF] to-[#F4F6FF] px-6 py-7 sm:px-9 sm:py-8"
+      >
+        {/* Subtle Ambient Curve Backdrop */}
+        <svg
+          viewBox="0 0 800 220"
+          className="pointer-events-none absolute inset-x-0 top-10 h-44 w-full opacity-55"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M0 140 C 180 60, 320 190, 500 110 C 640 50, 720 130, 800 90 L800 220 L0 220 Z"
+            fill="#EDEFFF"
+          />
+        </svg>
+
+        {/* Card Header Bar */}
+        <div className="relative flex items-center justify-between gap-3">
+          <ViralLensLogo />
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#DCE0F4] bg-white/90 px-3 py-1 text-[11px] font-semibold text-[#4312EE] shadow-2xs">
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                isReady ? "bg-status-success" : "bg-[#4312EE] animate-pulse"
+              }`}
+              aria-hidden="true"
+            />
+            <span>{statusBadgeText}</span>
+          </span>
+        </div>
+
+        {/* Rotating Circular Gradient Ring + Center Document Badge */}
+        <div className="relative mx-auto mt-6 flex h-32 w-32 items-center justify-center">
+          <div
+            className="absolute inset-0 rounded-full p-[3px] animate-vl-ring-spin"
+            style={{
+              background:
+                "conic-gradient(from 0deg, rgba(168,85,247,0.92) 0deg, rgba(67,18,238,0.95) 115deg, rgba(14,165,233,0.95) 215deg, rgba(226,232,240,0.22) 250deg, rgba(226,232,240,0.18) 360deg)",
+              WebkitMask:
+                "radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3px))",
+              mask: "radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3px))",
+            }}
+            aria-hidden="true"
+          />
+          <div className="relative flex h-20 w-16 flex-col items-center justify-center rounded-2xl border border-[#E2E6F4] bg-white shadow-[0_12px_26px_rgba(67,18,238,0.1)]">
+            <div className="mb-2 space-y-1.5 px-3 w-full">
+              <div className="h-1 w-4/5 rounded-full bg-[#CBD5E1]" />
+              <div className="h-1 w-full rounded-full bg-[#CBD5E1]" />
+              <div className="h-1 w-3/5 rounded-full bg-[#CBD5E1]" />
+            </div>
+            <span className="rounded-md bg-[#E11D48] px-2 py-0.5 text-[10px] font-bold tracking-wide text-white shadow-2xs">
+              {extTag}
+            </span>
+          </div>
+        </div>
+
+        {/* Title & Filename */}
+        <div className="relative mt-4 text-center">
+          <h2 className="text-xl font-bold tracking-tight text-[#111827]">
+            {isReady ? "Document ready!" : "Preparing your document..."}
+          </h2>
+          <p className="mt-1 truncate text-xs font-medium text-ink-secondary">
+            {state.filename}
+            {state.fileSizeBytes > 0 ? ` · ${formatFileSize(state.fileSizeBytes)}` : ""}
+          </p>
+        </div>
+
+        {/* 4-Step Connected Horizontal Stepper */}
+        <div className="relative mt-6 grid grid-cols-4 items-start gap-2">
+          {stepItems.map((step, idx) => {
+            const Icon = step.icon;
+            return (
+              <div key={step.label} className="relative flex flex-col items-center text-center">
+                {idx < stepItems.length - 1 ? (
+                  <span
+                    className={`absolute left-[calc(50%+16px)] right-[calc(-50%+16px)] top-4 h-[1.5px] ${
+                      step.done ? "bg-[#5B52F5]" : "bg-[#DFE4F2]"
+                    }`}
+                    aria-hidden="true"
+                  />
+                ) : null}
+                <span
+                  className={`relative z-10 flex h-8 w-8 items-center justify-center rounded-full text-xs font-semibold transition-all ${
+                    step.done
+                      ? "bg-[#4F46E5] text-white shadow-[0_4px_12px_rgba(79,70,229,0.28)]"
+                      : step.active
+                        ? "border-2 border-[#4F46E5] bg-white text-[#4F46E5] shadow-[0_0_0_4px_rgba(79,70,229,0.14)]"
+                        : "border border-[#D8DEEE] bg-white text-ink-secondary/70"
+                  }`}
+                >
+                  {step.done ? (
+                    <Check className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                </span>
+                <span
+                  className={`mt-2 text-[11px] font-medium leading-tight ${
+                    step.done || step.active ? "text-[#1E1B4B] font-semibold" : "text-ink-secondary"
+                  }`}
+                >
+                  {step.label}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Smooth Gradient Progress Bar + Percentage */}
+        <div className="relative mt-6 flex items-center gap-3">
+          <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-[#E8ECF7] p-[1px]">
+            <div
+              className="h-full rounded-full transition-all duration-500 ease-out"
+              style={{
+                width: `${effectivePct}%`,
+                backgroundImage: "linear-gradient(90deg, #9333EA 0%, #4312EE 52%, #0EA5E9 100%)",
+              }}
+            />
+          </div>
+          <span className="w-10 text-right text-xs font-bold tabular-nums text-[#312E81]">
+            {effectivePct}%
+          </span>
+        </div>
+
+        {/* Bottom 3-Item Status Bar */}
+        <div className="relative mt-5 grid grid-cols-1 gap-2 rounded-2xl border border-[#E5E8F5] bg-white/85 px-4 py-2.5 shadow-2xs sm:grid-cols-3">
+          {subTasks.map((task) => {
+            const Icon = task.icon;
+            return (
+              <div
+                key={task.label}
+                className="flex items-center justify-center gap-2 text-[11.5px]"
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0 text-[#4F46E5]" aria-hidden="true" />
+                <span className="truncate font-medium text-ink-primary">{task.label}</span>
+                <span
+                  className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full ${
+                    task.done
+                      ? "bg-[#EEF0FF] text-[#4312EE]"
+                      : "border border-[#DCE1F0] text-transparent"
+                  }`}
+                >
+                  <Check className="h-2.5 w-2.5" aria-hidden="true" />
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function DashboardOverview({
-  initialDocuments = [],
+  initialDocuments,
   initialDeletionJobs = [],
 }: {
-  user: AuthUser;
+  user?: AuthUser;
   initialDocuments?: DocumentListItem[];
   initialConversations?: unknown[];
   initialDeletionJobs?: DeletionJobSummary[];
 }) {
   const router = useRouter();
+  const portalCtx = usePortalContext();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMountedRef = useRef(true);
 
+  const [documents, setDocuments] = useState<DocumentListItem[]>(
+    () => initialDocuments ?? portalCtx?.documents ?? getCachedDocumentsList() ?? []
+  );
   const [dragActive, setDragActive] = useState(false);
   const [deletionJobs, setDeletionJobs] = useState<DeletionJobSummary[]>(initialDeletionJobs);
   const [retryingDeletionId, setRetryingDeletionId] = useState<string | null>(null);
   const [uploadState, setUploadState] = useState<UploadTrackState>({
     phase: "idle",
     filename: "",
+    fileSizeBytes: 0,
     documentId: null,
     progressPct: 0,
     stage: null,
     errorMessage: null,
   });
+
+  useEffect(() => {
+    if (initialDocuments && initialDocuments.length > 0) {
+      setDocuments(initialDocuments);
+    } else if (portalCtx?.documents && portalCtx.documents.length > 0) {
+      setDocuments(portalCtx.documents);
+    }
+  }, [initialDocuments, portalCtx?.documents]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([listDocuments(), listDeletionJobs()])
+      .then(([docsRes, jobsRes]) => {
+        if (cancelled) return;
+        setDocuments(docsRes.documents);
+        setDeletionJobs(jobsRes.jobs);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -121,7 +402,7 @@ export function DashboardOverview({
   }, []);
 
   const pollUntilReady = useCallback(
-    (docId: string, filename: string) => {
+    (docId: string, filename: string, fileSizeBytes: number) => {
       const check = async () => {
         if (!isMountedRef.current) return;
         try {
@@ -132,12 +413,13 @@ export function DashboardOverview({
             setUploadState({
               phase: "preparing",
               filename,
+              fileSizeBytes,
               documentId: docId,
               progressPct: 100,
               stage: "ready",
               errorMessage: null,
             });
-            router.refresh();
+            window.dispatchEvent(new CustomEvent("virallens:documents-updated"));
             router.push(`/workspace?documentId=${encodeURIComponent(docId)}`);
             return;
           }
@@ -146,6 +428,7 @@ export function DashboardOverview({
             setUploadState({
               phase: "error",
               filename,
+              fileSizeBytes,
               documentId: docId,
               progressPct: 100,
               stage: "failed",
@@ -162,7 +445,7 @@ export function DashboardOverview({
           }));
           pollTimerRef.current = setTimeout(() => {
             void check();
-          }, 550);
+          }, 500);
         } catch (err) {
           if (!isMountedRef.current) return;
           const msg =
@@ -191,6 +474,7 @@ export function DashboardOverview({
       setUploadState({
         phase: "error",
         filename: file.name,
+        fileSizeBytes: 0,
         documentId: null,
         progressPct: 0,
         stage: "failed",
@@ -203,6 +487,7 @@ export function DashboardOverview({
       setUploadState({
         phase: "error",
         filename: file.name,
+        fileSizeBytes: file.size,
         documentId: null,
         progressPct: 0,
         stage: "failed",
@@ -214,6 +499,7 @@ export function DashboardOverview({
     setUploadState({
       phase: "uploading",
       filename: file.name,
+      fileSizeBytes: file.size,
       documentId: null,
       progressPct: 8,
       stage: "uploaded",
@@ -239,12 +525,13 @@ export function DashboardOverview({
         setUploadState({
           phase: "preparing",
           filename: file.name,
+          fileSizeBytes: file.size,
           documentId: docId,
           progressPct: 100,
           stage: "ready",
           errorMessage: null,
         });
-        router.refresh();
+        window.dispatchEvent(new CustomEvent("virallens:documents-updated"));
         router.push(`/workspace?documentId=${encodeURIComponent(docId)}`);
         return;
       }
@@ -253,6 +540,7 @@ export function DashboardOverview({
         setUploadState({
           phase: "error",
           filename: file.name,
+          fileSizeBytes: file.size,
           documentId: docId,
           progressPct: 100,
           stage: "failed",
@@ -265,13 +553,14 @@ export function DashboardOverview({
       setUploadState({
         phase: "preparing",
         filename: file.name,
+        fileSizeBytes: file.size,
         documentId: docId,
         progressPct: 100,
         stage: latestStage,
         errorMessage: null,
       });
 
-      pollUntilReady(docId, file.name);
+      pollUntilReady(docId, file.name, file.size);
     } catch (err) {
       if (!isMountedRef.current) return;
       const msg =
@@ -281,6 +570,7 @@ export function DashboardOverview({
       setUploadState({
         phase: "error",
         filename: file.name,
+        fileSizeBytes: file.size,
         documentId: null,
         progressPct: 0,
         stage: "failed",
@@ -303,7 +593,7 @@ export function DashboardOverview({
         errorMessage: null,
       }));
       await retryDocumentExtraction(docId);
-      pollUntilReady(docId, uploadState.filename);
+      pollUntilReady(docId, uploadState.filename, uploadState.fileSizeBytes);
     } catch (err) {
       const msg = err instanceof ApiRequestError ? err.message : "Could not retry processing.";
       setUploadState((prev) => ({
@@ -324,6 +614,7 @@ export function DashboardOverview({
     setUploadState({
       phase: "idle",
       filename: "",
+      fileSizeBytes: 0,
       documentId: null,
       progressPct: 0,
       stage: null,
@@ -342,7 +633,7 @@ export function DashboardOverview({
   }
 
   const activeDeletions = deletionJobs.filter((job) => job.status !== "completed");
-  const latestReadyDoc = initialDocuments.find((d) => d.latestVersion.processingStage === "ready");
+  const latestReadyDoc = documents.find((d) => d.latestVersion.processingStage === "ready");
 
   return (
     <div className="flex min-h-[calc(100vh-4.5rem)] flex-col items-center justify-center py-6">
@@ -464,45 +755,7 @@ export function DashboardOverview({
             </div>
           </div>
         ) : (
-          /* Preparing State with Clockwise Border Light */
-          <div className="mx-auto max-w-[480px] vl-travel-border shadow-[0_18px_46px_rgba(67,18,238,0.1)] animate-vl-fade-up">
-            <div
-              data-testid="home-preparing-state"
-              className="rounded-[26.5px] bg-white/95 px-8 py-12 text-center backdrop-blur-xl"
-            >
-              <PreparingDocLottie />
-
-              <h2 className="mt-3 text-lg font-semibold tracking-tight text-ink-primary">
-                Preparing...
-              </h2>
-              <p className="mt-1 truncate text-xs font-medium text-ink-secondary">
-                {uploadState.filename}
-              </p>
-
-              <div className="mx-auto mt-5 h-1.5 w-full max-w-[260px] overflow-hidden rounded-full bg-surface-secondary">
-                <div
-                  className="h-full rounded-full vl-cta-gradient transition-all duration-300"
-                  style={{
-                    width:
-                      uploadState.phase === "uploading"
-                        ? `${uploadState.progressPct}%`
-                        : uploadState.stage === "ready"
-                          ? "100%"
-                          : "78%",
-                  }}
-                />
-              </div>
-
-              <p className="mt-3 text-xs text-ink-secondary">
-                {uploadState.phase === "uploading"
-                  ? `Uploading (${uploadState.progressPct}%)...`
-                  : uploadState.stage
-                    ? (STAGE_MESSAGES[uploadState.stage] ??
-                      PROCESSING_STAGE_LABELS[uploadState.stage])
-                    : "Preparing workspace..."}
-              </p>
-            </div>
-          </div>
+          <DocumentProcessingCard state={uploadState} />
         )}
 
         {/* Minimal resume shortcut if the user already has a ready document */}
