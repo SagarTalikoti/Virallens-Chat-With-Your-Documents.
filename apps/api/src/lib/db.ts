@@ -15,7 +15,7 @@ export function createDatabasePool(
     connectionString,
     max,
     idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 5_000,
+    connectionTimeoutMillis: 15_000,
   });
 
   pool.on("error", (err) => {
@@ -29,12 +29,16 @@ export function createDatabasePool(
   return pool;
 }
 
-export async function verifyDatabaseConnection(pool: Pool): Promise<void> {
+export async function verifyDatabaseConnection(
+  pool: Pool,
+  options: { requirePgvector?: boolean } = {}
+): Promise<void> {
+  const requirePgvector = options.requirePgvector ?? true;
   const health = await checkDatabaseHealth(pool);
   if (health.postgres !== "up") {
     throw new Error("PostgreSQL connection validation failed: unable to execute SELECT 1.");
   }
-  if (health.pgvector !== "up") {
+  if (requirePgvector && health.pgvector !== "up") {
     throw new Error(
       "PostgreSQL pgvector extension is not installed. Run migrations or CREATE EXTENSION vector."
     );

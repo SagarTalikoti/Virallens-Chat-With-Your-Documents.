@@ -21,9 +21,12 @@ async function main(): Promise<void> {
   const logger = createLogger(env.LOG_LEVEL);
   const pool = createDatabasePool(env.DATABASE_URL, env.PG_POOL_MAX, logger);
 
-  await verifyDatabaseConnection(pool);
-  if (env.RUN_MIGRATIONS_ON_START && process.env.VIRALLENS_SUPERVISED !== "1") {
+  const shouldMigrateOnStart =
+    env.RUN_MIGRATIONS_ON_START && process.env.VIRALLENS_SUPERVISED !== "1";
+  await verifyDatabaseConnection(pool, { requirePgvector: !shouldMigrateOnStart });
+  if (shouldMigrateOnStart) {
     await ensureDatabaseMigratedOnStart(pool, logger);
+    await verifyDatabaseConnection(pool);
   }
 
   const storage = new S3StorageProvider({

@@ -14,9 +14,12 @@ async function main(): Promise<void> {
 
   const initPool = createDatabasePool(env.DATABASE_URL, 2, logger);
   try {
-    await verifyDatabaseConnection(initPool);
+    await verifyDatabaseConnection(initPool, {
+      requirePgvector: !env.RUN_MIGRATIONS_ON_START,
+    });
     if (env.RUN_MIGRATIONS_ON_START) {
       await ensureDatabaseMigratedOnStart(initPool, logger);
+      await verifyDatabaseConnection(initPool);
     }
   } finally {
     await initPool.end();
