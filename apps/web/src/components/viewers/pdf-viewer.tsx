@@ -15,6 +15,18 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { getAuthToken } from "@/lib/api-client";
+import { DocumentViewerSkeleton } from "@/components/page-skeletons";
+
+let cachedPdfjsPromise: Promise<typeof import("pdfjs-dist")> | null = null;
+function getPdfJsModule(): Promise<typeof import("pdfjs-dist")> {
+  if (!cachedPdfjsPromise) {
+    cachedPdfjsPromise = import("pdfjs-dist").then((pdfjs) => {
+      pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
+      return pdfjs;
+    });
+  }
+  return cachedPdfjsPromise;
+}
 
 export interface PdfViewerProps {
   contentUrl: string;
@@ -162,11 +174,18 @@ function PdfPageCanvas({
       }`}
     >
       {rendering ? (
-        <div className="flex min-h-[260px] min-w-[220px] items-center justify-center bg-white/80 p-8">
-          <span className="inline-flex items-center gap-2 text-xs font-medium text-ink-secondary">
-            <Loader2 className="h-4 w-4 animate-spin text-brand-primary" aria-hidden="true" />
-            Rendering {documentTitle} (p. {pageNumber})...
-          </span>
+        <div className="flex min-h-[380px] w-full min-w-[260px] flex-col justify-between bg-white p-6 sm:min-w-[440px]">
+          <div className="space-y-3">
+            <div className="h-4 w-1/2 animate-pulse rounded bg-surface-secondary" />
+            <div className="h-3 w-full animate-pulse rounded bg-surface-secondary" />
+            <div className="h-3 w-11/12 animate-pulse rounded bg-surface-secondary" />
+            <div className="h-3 w-4/5 animate-pulse rounded bg-surface-secondary" />
+          </div>
+          <div className="my-6 h-32 w-full animate-pulse rounded-lg bg-surface-secondary/75" />
+          <div className="flex items-center justify-center gap-2 text-xs text-ink-secondary">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-brand-primary" aria-hidden="true" />
+            <span>Rendering page {pageNumber}...</span>
+          </div>
         </div>
       ) : null}
       {pageError ? (
@@ -288,8 +307,7 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
       setTextLayerByPage({});
 
       try {
-        const pdfjs = await import("pdfjs-dist");
-        pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
+        const pdfjs = await getPdfJsModule();
 
         const token = await getAuthToken();
         const loadingTask = pdfjs.getDocument({
@@ -575,12 +593,7 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
               ) : null}
             </div>
           ) : loadingDoc || !pdfDoc ? (
-            <div className="flex h-full min-h-[260px] items-center justify-center">
-              <span className="inline-flex items-center gap-2 text-xs font-medium text-ink-secondary">
-                <Loader2 className="h-4 w-4 animate-spin text-brand-primary" aria-hidden="true" />
-                Loading {documentTitle}...
-              </span>
-            </div>
+            <DocumentViewerSkeleton />
           ) : viewMode === "vertical" ? (
             <div className="space-y-4">
               {pageIndices.map((p) => (

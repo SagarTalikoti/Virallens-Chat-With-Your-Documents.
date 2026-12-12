@@ -34,6 +34,7 @@ import {
   ApiRequestError,
   askRagQuestion,
   getAuthToken,
+  getCachedDocumentPreview,
   getConversationDetail,
   getDocumentDownloadEndpoint,
   getDocumentInlineContentUrl,
@@ -41,9 +42,12 @@ import {
   getVerifiedCitationDetail,
   listConversations,
   listDocuments,
+  seedConversationsCache,
+  seedDocumentsCache,
 } from "@/lib/api-client";
 import { AssistantAvatar, ViralLensWordmark } from "./brand-icons";
 import { ThinkingDotsLottie } from "./lottie-animations";
+import { DocumentViewerSkeleton } from "./page-skeletons";
 import { RichMessageContent } from "./rich-message-text";
 import { LenisScrollContainer } from "./smooth-scroll-provider";
 import { NonPdfViewer } from "./viewers/non-pdf-viewer";
@@ -103,8 +107,56 @@ export function RagWorkspace({
   const [showScopeFilter, setShowScopeFilter] = useState(false);
 
   const [conversations, setConversations] = useState<ConversationSummary[]>(initialConversations);
+  const prevInitialDocIdRef = useRef<string | null | undefined>(initialDocumentId);
+
+  const switchActiveDocument = useCallback((docId: string) => {
+    if (!docId) return;
+    setActiveCitation(null);
+    setPreviewError(null);
+    setScopeMode("selected");
+    setSelectedDocId(docId);
+    setMultiDocIds([docId]);
+  }, []);
 
   useEffect(() => {
+    if (initialDocuments.length > 0) {
+      setDocuments(initialDocuments);
+      seedDocumentsCache(initialDocuments);
+    }
+  }, [initialDocuments]);
+
+  useEffect(() => {
+    if (initialConversations.length > 0) {
+      setConversations(initialConversations);
+      seedConversationsCache(initialConversations);
+    }
+  }, [initialConversations]);
+
+  // Sync URL/prop changes when switching recent documents cleanly
+  useEffect(() => {
+    if (initialDocumentId === prevInitialDocIdRef.current) return;
+    prevInitialDocIdRef.current = initialDocumentId;
+    if (initialDocumentId) {
+      switchActiveDocument(initialDocumentId);
+    }
+  }, [initialDocumentId, switchActiveDocument]);
+
+  // Instant zero-reload document switching from the AppShell sidebar
+  useEffect(() => {
+    const onSelectDoc = (event: Event) => {
+      const custom = event as CustomEvent<{ documentId?: string }>;
+      if (custom.detail?.documentId) {
+        switchActiveDocument(custom.detail.documentId);
+      }
+    };
+    window.addEventListener("virallens:select-document", onSelectDoc);
+    return () => window.removeEventListener("virallens:select-document", onSelectDoc);
+  }, [switchActiveDocument]);
+
+  useEffect(() => {
+    if (initialDocuments.length > 0 && initialConversations.length > 0) {
+      return;
+    }
     let cancelled = false;
     void Promise.all([listDocuments(), listConversations()])
       .then(([docsRes, convRes]) => {
@@ -122,7 +174,7 @@ export function RagWorkspace({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [initialDocuments.length, initialConversations.length]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(
     initialConversationId ?? null
   );
@@ -186,13 +238,23 @@ export function RagWorkspace({
   useEffect(() => {
     if (!selectedDocId) {
       setPreview(null);
+      setPreviewLoading(false);
       return;
     }
     if (activeCitation && activeCitation.documentId === selectedDocId) {
       return;
     }
 
+    const cached = getCachedDocumentPreview(selectedDocId);
+    if (cached) {
+      setPreview(cached);
+      setPreviewError(null);
+      setPreviewLoading(false);
+      return;
+    }
+
     let cancelled = false;
+    setPreview(null);
     setPreviewLoading(true);
     setPreviewError(null);
     void getDocumentPreview(selectedDocId)
@@ -614,10 +676,7 @@ export function RagWorkspace({
             className="min-h-0 flex-1 overflow-hidden bg-surface-secondary"
           >
             {previewLoading || citationLoading ? (
-              <div className="flex h-full items-center justify-center gap-2 text-xs text-ink-secondary">
-                <Loader2 className="h-4 w-4 animate-spin text-brand-primary" aria-hidden="true" />
-                <span>Loading document...</span>
-              </div>
+              <DocumentViewerSkeleton />
             ) : activeCitation?.isDeletedDocument ? (
               <div className="mx-auto mt-10 max-w-md rounded-xl border border-amber-200 bg-amber-50 p-5 text-xs text-ink-primary">
                 <p className="font-semibold text-status-warning">Source document deleted</p>
@@ -639,6 +698,7 @@ export function RagWorkspace({
               </div>
             ) : preview.detectedFormat === "pdf" ? (
               <PdfViewer
+                key={preview.versionId}
                 contentUrl={getDocumentInlineContentUrl(preview.documentId, preview.versionId)}
                 documentTitle={preview.title}
                 targetPage={effectiveTargetPage}
@@ -647,6 +707,7 @@ export function RagWorkspace({
               />
             ) : (
               <NonPdfViewer
+                key={preview.versionId}
                 preview={preview}
                 contentUrl={getDocumentInlineContentUrl(preview.documentId, preview.versionId)}
                 targetLocation={effectiveTargetLocation}
@@ -677,9 +738,19 @@ export function RagWorkspace({
                     if (val === "__ALL__") {
                       setScopeMode("all");
                     } else {
-                      setScopeMode("selected");
-                      setSelectedDocId(val);
-                      setMultiDocIds([val]);
+                      switchActiveDocument(val);
+                      if (typeof window !== "undefined") {
+                        window.history.replaceState(
+                          null,
+                          "",
+                          `/workspace?documentId=${encodeURIComponent(val)}`
+                        );
+                        window.dispatchEvent(
+                          new CustomEvent("virallens:select-document", {
+                            detail: { documentId: val },
+                          })
+                        );
+                      }
                     }
                   }}
                   className="min-w-0 max-w-[190px] truncate rounded-lg border border-line-subtle bg-surface-page px-2.5 py-1 text-xs font-medium text-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"

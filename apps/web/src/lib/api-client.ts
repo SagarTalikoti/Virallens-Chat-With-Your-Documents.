@@ -22,10 +22,12 @@ import {
   type AuthUser,
   type ConversationDetailResponse,
   type ConversationListResponse,
+  type ConversationSummary,
   type DeleteAccountResponse,
   type DeleteDocumentResponse,
   type DeletionJobListResponse,
   type DeletionJobSummary,
+  type DocumentListItem,
   type DocumentListQuery,
   type DocumentListResponse,
   type DocumentPreviewResponse,
@@ -44,6 +46,77 @@ import {
 } from "@virallens/shared";
 
 import { getPublicApiUrl } from "./env";
+
+const DOCUMENT_LIST_CACHE_TTL_MS = 20_000;
+const CONVERSATION_LIST_CACHE_TTL_MS = 20_000;
+const PREVIEW_CACHE_TTL_MS = 90_000;
+const MAX_CACHED_PREVIEWS = 20;
+
+let cachedDocumentList: { data: DocumentListResponse; cachedAt: number } | null = null;
+let inflightDocumentList: Promise<DocumentListResponse> | null = null;
+
+let cachedConversationList: { data: ConversationListResponse; cachedAt: number } | null = null;
+let inflightConversationList: Promise<ConversationListResponse> | null = null;
+
+const previewCache = new Map<string, { data: DocumentPreviewResponse; cachedAt: number }>();
+const inflightPreviews = new Map<string, Promise<DocumentPreviewResponse>>();
+
+function buildPreviewCacheKey(documentId: string, versionId?: string): string {
+  return `${documentId}:${versionId ?? "active"}`;
+}
+
+export function seedDocumentsCache(documents: DocumentListItem[]): void {
+  if (typeof window === "undefined") return;
+  cachedDocumentList = {
+    data: { documents, total: documents.length },
+    cachedAt: Date.now(),
+  };
+}
+
+export function getCachedDocumentsList(): DocumentListItem[] | null {
+  if (typeof window === "undefined" || !cachedDocumentList) return null;
+  if (Date.now() - cachedDocumentList.cachedAt > DOCUMENT_LIST_CACHE_TTL_MS) return null;
+  return cachedDocumentList.data.documents;
+}
+
+export function seedConversationsCache(conversations: ConversationSummary[]): void {
+  if (typeof window === "undefined") return;
+  cachedConversationList = {
+    data: { conversations, total: conversations.length },
+    cachedAt: Date.now(),
+  };
+}
+
+export function getCachedDocumentPreview(
+  documentId: string,
+  versionId?: string
+): DocumentPreviewResponse | null {
+  if (typeof window === "undefined" || !documentId) return null;
+  const entry = previewCache.get(buildPreviewCacheKey(documentId, versionId));
+  if (!entry) return null;
+  if (Date.now() - entry.cachedAt > PREVIEW_CACHE_TTL_MS) {
+    previewCache.delete(buildPreviewCacheKey(documentId, versionId));
+    return null;
+  }
+  return entry.data;
+}
+
+export function invalidateDocumentCaches(documentId?: string): void {
+  cachedDocumentList = null;
+  if (!documentId) {
+    previewCache.clear();
+    return;
+  }
+  for (const key of previewCache.keys()) {
+    if (key.startsWith(`${documentId}:`)) {
+      previewCache.delete(key);
+    }
+  }
+}
+
+export function invalidateConversationCaches(): void {
+  cachedConversationList = null;
+}
 
 function resolveApiBaseUrl(): string {
   return getPublicApiUrl();
@@ -206,18 +279,48 @@ export async function getCurrentUser(): Promise<AuthUser> {
 }
 
 export async function deleteAccount(): Promise<DeleteAccountResponse> {
-  return apiJsonRequest("/api/auth/account", DeleteAccountResponseSchema, {
+  const res = await apiJsonRequest("/api/auth/account", DeleteAccountResponseSchema, {
     method: "DELETE",
     errorLabel: "account deletion",
   });
+  invalidateDocumentCaches();
+  invalidateConversationCaches();
+  return res;
 }
 
-export async function listDocuments(query: DocumentListQuery = {}): Promise<DocumentListResponse> {
+export async function listDocuments(
+  query: DocumentListQuery = {},
+  options: { bypassCache?: boolean } = {}
+): Promise<DocumentListResponse> {
   const params = new URLSearchParams();
   if (query.search) params.set("search", query.search);
   if (query.category) params.set("category", query.category);
   if (query.stage) params.set("stage", query.stage);
   const qs = params.toString();
+
+  if (!qs && !options.bypassCache && typeof window !== "undefined") {
+    if (
+      cachedDocumentList &&
+      Date.now() - cachedDocumentList.cachedAt <= DOCUMENT_LIST_CACHE_TTL_MS
+    ) {
+      return cachedDocumentList.data;
+    }
+    if (inflightDocumentList) {
+      return inflightDocumentList;
+    }
+    const req = apiJsonRequest("/api/documents", DocumentListResponseSchema, {
+      errorLabel: "documents",
+    })
+      .then((res) => {
+        cachedDocumentList = { data: res, cachedAt: Date.now() };
+        return res;
+      })
+      .finally(() => {
+        if (inflightDocumentList === req) inflightDocumentList = null;
+      });
+    inflightDocumentList = req;
+    return req;
+  }
 
   return apiJsonRequest(`/api/documents${qs ? `?${qs}` : ""}`, DocumentListResponseSchema, {
     errorLabel: "documents",
@@ -303,12 +406,16 @@ export function uploadDocumentWithProgress(
   file: File,
   options: { title?: string; onProgress?: (percent: number) => void } = {}
 ): Promise<UploadDocumentResponse> {
+  invalidateDocumentCaches();
   return uploadMultipartWithProgress(
     `${resolveApiBaseUrl()}/api/documents/upload`,
     file,
     UploadDocumentResponseSchema,
     options
-  );
+  ).then((res) => {
+    invalidateDocumentCaches();
+    return res;
+  });
 }
 
 export function replaceDocumentWithProgress(
@@ -316,12 +423,16 @@ export function replaceDocumentWithProgress(
   file: File,
   options: { onProgress?: (percent: number) => void } = {}
 ): Promise<ReplaceDocumentResponse> {
+  invalidateDocumentCaches(documentId);
   return uploadMultipartWithProgress(
     `${resolveApiBaseUrl()}/api/documents/${encodeURIComponent(documentId)}/replace`,
     file,
     ReplaceDocumentResponseSchema,
     options
-  );
+  ).then((res) => {
+    invalidateDocumentCaches(documentId);
+    return res;
+  });
 }
 
 export function getDocumentDownloadEndpoint(documentId: string, versionId?: string): string {
@@ -349,11 +460,13 @@ export async function retryDocumentVersion(
 }
 
 export async function deleteDocument(documentId: string): Promise<DeleteDocumentResponse> {
-  return apiJsonRequest(
+  const res = await apiJsonRequest(
     `/api/documents/${encodeURIComponent(documentId)}`,
     DeleteDocumentResponseSchema,
     { method: "DELETE", errorLabel: "document deletion" }
   );
+  invalidateDocumentCaches(documentId);
+  return res;
 }
 
 export async function listDeletionJobs(): Promise<DeletionJobListResponse> {
@@ -399,12 +512,45 @@ export async function getDocumentPreview(
   documentId: string,
   versionId?: string
 ): Promise<DocumentPreviewResponse> {
+  const key = buildPreviewCacheKey(documentId, versionId);
+  if (typeof window !== "undefined") {
+    const existing = getCachedDocumentPreview(documentId, versionId);
+    if (existing) return existing;
+
+    const inflight = inflightPreviews.get(key);
+    if (inflight) return inflight;
+  }
+
   const qs = versionId ? `?versionId=${encodeURIComponent(versionId)}` : "";
-  return apiJsonRequest(
+  const req = apiJsonRequest(
     `/api/documents/${encodeURIComponent(documentId)}/preview${qs}`,
     DocumentPreviewResponseSchema,
     { errorLabel: "document preview" }
-  );
+  )
+    .then((data) => {
+      if (typeof window !== "undefined") {
+        if (previewCache.size >= MAX_CACHED_PREVIEWS) {
+          const oldestKey = previewCache.keys().next().value;
+          if (oldestKey) previewCache.delete(oldestKey);
+        }
+        previewCache.set(key, { data, cachedAt: Date.now() });
+      }
+      return data;
+    })
+    .finally(() => {
+      inflightPreviews.delete(key);
+    });
+
+  if (typeof window !== "undefined") {
+    inflightPreviews.set(key, req);
+  }
+  return req;
+}
+
+export function prefetchDocumentPreview(documentId: string, versionId?: string): void {
+  if (typeof window === "undefined" || !documentId) return;
+  if (getCachedDocumentPreview(documentId, versionId)) return;
+  void getDocumentPreview(documentId, versionId).catch(() => undefined);
 }
 
 export async function getDocumentStatus(documentId: string): Promise<DocumentStatusResponse> {
@@ -444,14 +590,42 @@ export async function retrieveRagEvidence(
 }
 
 export async function askRagQuestion(input: RagAskRequest): Promise<RagAskResponse> {
-  return apiJsonRequest("/api/rag/ask", RagAskResponseSchema, {
+  const res = await apiJsonRequest("/api/rag/ask", RagAskResponseSchema, {
     method: "POST",
     body: input,
     errorLabel: "RAG answer",
   });
+  invalidateConversationCaches();
+  return res;
 }
 
-export async function listConversations(): Promise<ConversationListResponse> {
+export async function listConversations(
+  options: { bypassCache?: boolean } = {}
+): Promise<ConversationListResponse> {
+  if (!options.bypassCache && typeof window !== "undefined") {
+    if (
+      cachedConversationList &&
+      Date.now() - cachedConversationList.cachedAt <= CONVERSATION_LIST_CACHE_TTL_MS
+    ) {
+      return cachedConversationList.data;
+    }
+    if (inflightConversationList) {
+      return inflightConversationList;
+    }
+    const req = apiJsonRequest("/api/conversations", ConversationListResponseSchema, {
+      errorLabel: "conversations",
+    })
+      .then((res) => {
+        cachedConversationList = { data: res, cachedAt: Date.now() };
+        return res;
+      })
+      .finally(() => {
+        if (inflightConversationList === req) inflightConversationList = null;
+      });
+    inflightConversationList = req;
+    return req;
+  }
+
   return apiJsonRequest("/api/conversations", ConversationListResponseSchema, {
     errorLabel: "conversations",
   });

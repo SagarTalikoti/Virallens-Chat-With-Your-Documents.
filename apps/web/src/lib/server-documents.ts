@@ -11,15 +11,19 @@ import { getServerApiUrl } from "./env";
 
 async function fetchAuthedJson<T>(
   endpoint: string,
-  schema: { safeParse: (input: unknown) => { success: true; data: T } | { success: false } }
+  schema: { safeParse: (input: unknown) => { success: true; data: T } | { success: false } },
+  prefetchedToken?: string | null
 ): Promise<T | null> {
   const apiBaseUrl = getServerApiUrl();
   try {
-    const authObj = await auth();
-    if (!authObj.userId) {
-      return null;
+    let token = prefetchedToken ?? null;
+    if (!token) {
+      const authObj = await auth();
+      if (!authObj.userId) {
+        return null;
+      }
+      token = await authObj.getToken();
     }
-    const token = await authObj.getToken();
     if (!token) {
       return null;
     }
@@ -43,17 +47,31 @@ async function fetchAuthedJson<T>(
   }
 }
 
-export async function getServerDocuments(): Promise<DocumentListItem[]> {
-  const data = await fetchAuthedJson("/api/documents", DocumentListResponseSchema);
+export async function getServerDocuments(
+  prefetchedToken?: string | null
+): Promise<DocumentListItem[]> {
+  const data = await fetchAuthedJson("/api/documents", DocumentListResponseSchema, prefetchedToken);
   return data?.documents ?? [];
 }
 
-export async function getServerConversations(): Promise<ConversationSummary[]> {
-  const data = await fetchAuthedJson("/api/conversations", ConversationListResponseSchema);
+export async function getServerConversations(
+  prefetchedToken?: string | null
+): Promise<ConversationSummary[]> {
+  const data = await fetchAuthedJson(
+    "/api/conversations",
+    ConversationListResponseSchema,
+    prefetchedToken
+  );
   return data?.conversations ?? [];
 }
 
-export async function getServerDeletionJobs(): Promise<DeletionJobSummary[]> {
-  const data = await fetchAuthedJson("/api/documents/deletions", DeletionJobListResponseSchema);
+export async function getServerDeletionJobs(
+  prefetchedToken?: string | null
+): Promise<DeletionJobSummary[]> {
+  const data = await fetchAuthedJson(
+    "/api/documents/deletions",
+    DeletionJobListResponseSchema,
+    prefetchedToken
+  );
   return data?.jobs ?? [];
 }

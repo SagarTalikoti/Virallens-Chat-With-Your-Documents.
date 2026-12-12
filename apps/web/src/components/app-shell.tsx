@@ -23,8 +23,11 @@ import { FileTypeBadge, ViralLensLogo } from "@/components/brand-icons";
 import {
   deleteDocument,
   getAuthToken,
+  getCachedDocumentsList,
   getDocumentDownloadEndpoint,
   listDocuments,
+  prefetchDocumentPreview,
+  seedDocumentsCache,
 } from "@/lib/api-client";
 
 interface NavItem {
@@ -79,7 +82,12 @@ export function AppShell({
   const [signingOut, setSigningOut] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [recentDocs, setRecentDocs] = useState<DocumentListItem[]>(initialDocuments ?? []);
+  const [recentDocs, setRecentDocs] = useState<DocumentListItem[]>(
+    () => initialDocuments ?? getCachedDocumentsList() ?? []
+  );
+  const [selectedRecentDocId, setSelectedRecentDocId] = useState<string | null>(
+    activeDocumentId ?? null
+  );
   const [openMenuDocId, setOpenMenuDocId] = useState<string | null>(null);
   const [deletingDocId, setDeletingDocId] = useState<string | null>(null);
 
@@ -88,9 +96,29 @@ export function AppShell({
   }, [pathname]);
 
   useEffect(() => {
+    setSelectedRecentDocId(activeDocumentId ?? null);
+  }, [activeDocumentId]);
+
+  useEffect(() => {
+    const onSelectDoc = (event: Event) => {
+      const custom = event as CustomEvent<{ documentId?: string }>;
+      if (custom.detail?.documentId) {
+        setSelectedRecentDocId(custom.detail.documentId);
+      }
+    };
+    window.addEventListener("virallens:select-document", onSelectDoc);
+    return () => window.removeEventListener("virallens:select-document", onSelectDoc);
+  }, []);
+
+  useEffect(() => {
     if (initialDocuments) {
       setRecentDocs(initialDocuments);
+      seedDocumentsCache(initialDocuments);
       return;
+    }
+    const cached = getCachedDocumentsList();
+    if (cached) {
+      setRecentDocs(cached);
     }
     let cancelled = false;
     void listDocuments()
@@ -183,6 +211,7 @@ export function AppShell({
           <Link
             key={item.href}
             href={item.href}
+            prefetch
             data-testid={`${isMobile ? "mobile" : "desktop"}-nav-${item.key}`}
             title={sidebarCollapsed && !isMobile ? item.label : undefined}
             className={`group relative flex items-center gap-2.5 overflow-hidden rounded-xl px-3 py-2.5 text-[13px] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
@@ -232,12 +261,36 @@ export function AppShell({
             <p className="px-2 py-3 text-xs text-ink-secondary/80">No uploaded files yet.</p>
           ) : (
             visibleRecentDocs.map((doc) => {
-              const isSelected = activeDocumentId === doc.id && pathname.startsWith("/workspace");
+              const isSelected =
+                (selectedRecentDocId ?? activeDocumentId) === doc.id &&
+                pathname.startsWith("/workspace");
               const isMenuOpen = openMenuDocId === doc.id;
               return (
                 <div key={doc.id} className="group relative">
                   <Link
                     href={`/workspace?documentId=${encodeURIComponent(doc.id)}`}
+                    onMouseEnter={() => prefetchDocumentPreview(doc.id)}
+                    onFocus={() => prefetchDocumentPreview(doc.id)}
+                    onClick={(e) => {
+                      if (pathname.startsWith("/workspace")) {
+                        e.preventDefault();
+                        setSelectedRecentDocId(doc.id);
+                        setOpenMenuDocId(null);
+                        setMobileOpen(false);
+                        window.history.replaceState(
+                          null,
+                          "",
+                          `/workspace?documentId=${encodeURIComponent(doc.id)}`
+                        );
+                        window.dispatchEvent(
+                          new CustomEvent("virallens:select-document", {
+                            detail: { documentId: doc.id },
+                          })
+                        );
+                      } else if (isMobile) {
+                        setMobileOpen(false);
+                      }
+                    }}
                     className={`flex items-start gap-2.5 rounded-xl px-2.5 py-2 pr-8 text-left transition-colors ${
                       isSelected
                         ? "bg-brand-tint/80 text-ink-primary ring-1 ring-brand-primary/20"

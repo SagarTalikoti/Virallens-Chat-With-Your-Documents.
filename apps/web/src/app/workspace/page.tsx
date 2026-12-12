@@ -1,3 +1,4 @@
+import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
 import { BackendAuthNotice } from "@/components/backend-auth-notice";
@@ -13,7 +14,24 @@ export default async function WorkspacePage({
 }: {
   searchParams: Promise<{ documentId?: string; conversationId?: string }>;
 }) {
-  const session = await getServerSessionUserResult();
+  const [authObj, resolvedParams] = await Promise.all([auth(), searchParams]);
+  if (!authObj.userId) {
+    redirect("/sign-in");
+  }
+  const token = await authObj.getToken();
+
+  const [session, initialDocuments, initialConversations] = await Promise.all([
+    getServerSessionUserResult({
+      getAuth: () =>
+        Promise.resolve({
+          userId: authObj.userId,
+          getToken: () => (token ? Promise.resolve(token) : authObj.getToken()),
+        }),
+    }),
+    token ? getServerDocuments(token) : Promise.resolve([]),
+    token ? getServerConversations(token) : Promise.resolve([]),
+  ]);
+
   if (session.status === "unauthenticated") {
     redirect("/sign-in");
   }
@@ -24,12 +42,6 @@ export default async function WorkspacePage({
     return <BackendWakeNotice detail={session.reason} />;
   }
   const user = session.user;
-
-  const [initialDocuments, initialConversations, resolvedParams] = await Promise.all([
-    getServerDocuments(),
-    getServerConversations(),
-    searchParams,
-  ]);
 
   return (
     <AppShell
