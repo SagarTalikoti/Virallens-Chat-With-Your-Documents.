@@ -1,3 +1,4 @@
+import { S3ServiceException } from "@aws-sdk/client-s3";
 import type { NextFunction, Request, Response } from "express";
 import { MulterError } from "multer";
 import type pino from "pino";
@@ -6,6 +7,7 @@ import type { ApiErrorEnvelope } from "@virallens/shared";
 import { AppError } from "../lib/errors.js";
 import { EmbeddingProviderError } from "../modules/embeddings/embedding-utils.js";
 import { LlmProviderError } from "../modules/llm/llm-utils.js";
+import { toStorageServiceError } from "../modules/storage/s3-storage.service.js";
 
 export function createErrorHandler(logger: pino.Logger) {
   return (err: unknown, req: Request, res: Response, _next: NextFunction): void => {
@@ -60,6 +62,32 @@ export function createErrorHandler(logger: pino.Logger) {
       };
       logger.warn({ code: err.code, statusCode: status, requestId }, err.message);
       res.status(status).json(payload);
+      return;
+    }
+
+    if (err instanceof S3ServiceException) {
+      const storageErr = err as S3ServiceException & { Code?: string };
+      const mapped = toStorageServiceError(err);
+      logger.error(
+        {
+          code: mapped.code,
+          s3ErrorName: err.name,
+          s3ErrorCode: storageErr.Code ?? null,
+          s3HttpStatus: err.$metadata?.httpStatusCode ?? null,
+          requestId,
+          path: req.path,
+          method: req.method,
+        },
+        "Object storage request failed"
+      );
+      const payload: ApiErrorEnvelope = {
+        error: {
+          code: mapped.code,
+          message: mapped.message,
+          requestId,
+        },
+      };
+      res.status(mapped.statusCode).json(payload);
       return;
     }
 

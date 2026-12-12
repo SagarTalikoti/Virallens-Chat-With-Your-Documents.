@@ -3,13 +3,15 @@
 @tailwind utilities;
 
 :root {
+  --bg-shell: #f4f5f9;
   --bg-page: #ffffff;
-  --bg-secondary: #f7f8fa;
+  --bg-secondary: #f7f8fc;
   --text-primary: #172033;
   --text-secondary: #667085;
-  --border-subtle: #e5e7eb;
-  --accent-primary: #315eca;
-  --accent-hover: #254daa;
+  --border-subtle: #e6e8f0;
+  --accent-primary: #635bff;
+  --accent-hover: #5244e6;
+  --accent-violet: #9333ea;
   --status-success: #15803d;
   --status-warning: #b45309;
   --status-error: #dc2626;
@@ -18,9 +20,73 @@
 @layer base {
   html,
   body {
-    background-color: var(--bg-page);
+    background-color: var(--bg-shell);
     color: var(--text-primary);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(102, 112, 133, 0.25) transparent;
+  }
+}
+
+@keyframes vl-float {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes vl-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes vl-pulse-soft {
+  0%,
+  100% {
+    opacity: 0.7;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+
+@layer utilities {
+  .bg-vl-gradient {
+    background-image: linear-gradient(135deg, #6366f1 0%, #7c3aed 55%, #a855f7 100%);
+  }
+
+  .bg-vl-gradient:hover:not(:disabled) {
+    background-image: linear-gradient(135deg, #5558e6 0%, #6d28d9 55%, #9333ea 100%);
+  }
+
+  .animate-vl-float {
+    animation: vl-float 3.8s ease-in-out infinite;
+  }
+
+  .animate-vl-fade-up {
+    animation: vl-fade-up 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .animate-vl-msg-in {
+    animation: vl-fade-up 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .animate-vl-pulse-soft {
+    animation: vl-pulse-soft 1.8s ease-in-out infinite;
   }
 }

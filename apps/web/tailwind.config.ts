@@ -9,20 +9,21 @@ const config: Config = {
       },
       colors: {
         brand: {
-          primary: "#315ECA",
-          hover: "#254DAA",
-          tint: "#EEF3FC",
+          primary: "#635BFF",
+          hover: "#5244E6",
+          tint: "#F0EEFF",
         },
         surface: {
+          shell: "#F4F5F9",
           page: "#FFFFFF",
-          secondary: "#F7F8FA",
+          secondary: "#F7F8FC",
         },
         ink: {
           primary: "#172033",
           secondary: "#667085",
         },
         line: {
-          subtle: "#E5E7EB",
+          subtle: "#E6E8F0",
         },
         status: {
           success: "#15803D",

@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
+import { BackendAuthNotice } from "@/components/backend-auth-notice";
 import { BackendWakeNotice } from "@/components/backend-wake-notice";
 import { RagWorkspace } from "@/components/rag-workspace";
 import { getServerSessionUserResult } from "@/lib/server-auth";
@@ -16,6 +17,9 @@ export default async function WorkspacePage({
   if (session.status === "unauthenticated") {
     redirect("/sign-in");
   }
+  if (session.status === "backend_unauthorized") {
+    return <BackendAuthNotice detail={session.reason} />;
+  }
   if (session.status === "waking") {
     return <BackendWakeNotice detail={session.reason} />;
   }
@@ -28,7 +32,12 @@ export default async function WorkspacePage({
   ]);
 
   return (
-    <AppShell user={user} fullBleed>
+    <AppShell
+      user={user}
+      fullBleed
+      initialDocuments={initialDocuments}
+      activeDocumentId={resolvedParams.documentId ?? null}
+    >
       <RagWorkspace
         initialDocuments={initialDocuments}
         initialConversations={initialConversations}

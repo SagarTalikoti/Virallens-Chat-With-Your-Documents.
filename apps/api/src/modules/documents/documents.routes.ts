@@ -40,7 +40,7 @@ export interface DocumentsRouterDeps {
 }
 
 function notifyJobEnqueued(): void {
-  if (typeof process.send === "function") {
+  if (process.env.VIRALLENS_SUPERVISED === "1" && typeof process.send === "function") {
     try {
       process.send({ type: "job_enqueued" });
     } catch {

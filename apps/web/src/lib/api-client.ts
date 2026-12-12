@@ -9,6 +9,7 @@ import {
   DeletionJobSummarySchema,
   DocumentListResponseSchema,
   DocumentPreviewResponseSchema,
+  DocumentStatusResponseSchema,
   DocumentUnitsResponseSchema,
   DocumentVersionsResponseSchema,
   MessageCitationsResponseSchema,
@@ -28,6 +29,7 @@ import {
   type DocumentListQuery,
   type DocumentListResponse,
   type DocumentPreviewResponse,
+  type DocumentStatusResponse,
   type DocumentUnitsResponse,
   type DocumentVersionsResponse,
   type MessageCitationsResponse,
@@ -50,15 +52,42 @@ function resolveApiBaseUrl(): string {
 type TokenGetter = () => Promise<string | null>;
 
 let activeTokenGetter: TokenGetter | null = null;
+let bridgeWaitSettled = false;
+const readyResolvers: Array<() => void> = [];
 
 export function setClerkTokenGetter(getter: TokenGetter | null): void {
   activeTokenGetter = getter;
+  if (getter) {
+    bridgeWaitSettled = true;
+    const resolvers = readyResolvers.splice(0);
+    for (const resolve of resolvers) {
+      resolve();
+    }
+  }
+}
+
+async function waitForTokenGetter(maxWaitMs = 1000): Promise<TokenGetter | null> {
+  if (activeTokenGetter || bridgeWaitSettled || typeof window === "undefined") {
+    return activeTokenGetter;
+  }
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      bridgeWaitSettled = true;
+      resolve();
+    }, maxWaitMs);
+    readyResolvers.push(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+  return activeTokenGetter;
 }
 
 export async function getAuthToken(): Promise<string | null> {
-  if (!activeTokenGetter) return null;
+  const getter = await waitForTokenGetter();
+  if (!getter) return null;
   try {
-    return await activeTokenGetter();
+    return await getter();
   } catch {
     return null;
   }
@@ -375,6 +404,14 @@ export async function getDocumentPreview(
     `/api/documents/${encodeURIComponent(documentId)}/preview${qs}`,
     DocumentPreviewResponseSchema,
     { errorLabel: "document preview" }
+  );
+}
+
+export async function getDocumentStatus(documentId: string): Promise<DocumentStatusResponse> {
+  return apiJsonRequest(
+    `/api/documents/${encodeURIComponent(documentId)}/status`,
+    DocumentStatusResponseSchema,
+    { errorLabel: "document status" }
   );
 }
 

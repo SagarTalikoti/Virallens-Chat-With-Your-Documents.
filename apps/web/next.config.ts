@@ -8,6 +8,7 @@ if (!process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY && fs.existsSync(rootEnvPath)
 }
 
 const nextConfig: NextConfig = {
+  ...(process.env.NEXT_DIST_DIR ? { distDir: process.env.NEXT_DIST_DIR } : {}),
   reactStrictMode: true,
   poweredByHeader: false,
   transpilePackages: ["@virallens/shared"],

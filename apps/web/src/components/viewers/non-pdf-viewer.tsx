@@ -8,7 +8,7 @@ import type {
 } from "@virallens/shared";
 import { ChevronLeft, ChevronRight, ShieldAlert } from "lucide-react";
 import { getAuthToken } from "@/lib/api-client";
-import { splitTextByHighlight, tokenizeCodeLine } from "./text-highlight";
+import { doesTextMatchHighlight, tokenizeCodeLine } from "./text-highlight";
 
 function AuthenticatedImage({ src, alt }: { src: string; alt: string }) {
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
@@ -76,25 +76,8 @@ export interface NonPdfViewerProps {
   highlightExcerpt?: string | null;
 }
 
-function HighlightedText({ text, highlight }: { text: string; highlight?: string | null }) {
-  const segments = useMemo(() => splitTextByHighlight(text, highlight), [text, highlight]);
-  return (
-    <>
-      {segments.map((seg, i) =>
-        seg.highlighted ? (
-          <mark
-            key={i}
-            data-testid="viewer-text-highlight"
-            className="rounded bg-blue-100 px-0.5 font-medium text-brand-primary"
-          >
-            {seg.text}
-          </mark>
-        ) : (
-          <span key={i}>{seg.text}</span>
-        )
-      )}
-    </>
-  );
+function HighlightedText({ text }: { text: string; highlight?: string | null }) {
+  return <span>{text}</span>;
 }
 
 export function NonPdfViewer({
@@ -154,35 +137,43 @@ export function NonPdfViewer({
           )}
         </div>
         <div className="space-y-3">
-          {preview.units.map((u) => (
-            <div
-              key={u.id}
-              ref={
-                targetLocation?.kind === "ocr_image" &&
+          {preview.units.map((u) => {
+            const isTargetOcr =
+              !targetLocation ||
+              (targetLocation.kind === "ocr_image" &&
                 (!targetLocation.pageNumber ||
                   u.sourceLocation.kind !== "ocr_image" ||
-                  u.sourceLocation.pageNumber === targetLocation.pageNumber)
-                  ? (el) => {
-                      if (el) targetRef.current = el;
-                    }
-                  : undefined
-              }
-              className="rounded-md border border-line-subtle bg-surface-page p-3.5"
-            >
-              <div className="flex items-center justify-between text-xs text-ink-secondary">
-                <span className="font-medium text-brand-primary">{u.sourceLabel}</span>
-                {u.sourceLocation.kind === "ocr_image" &&
-                u.sourceLocation.ocrConfidence !== undefined ? (
-                  <span className="tabular-nums">
-                    OCR confidence {Math.round(u.sourceLocation.ocrConfidence * 100)}%
-                  </span>
-                ) : null}
+                  u.sourceLocation.pageNumber === targetLocation.pageNumber));
+            return (
+              <div
+                key={u.id}
+                ref={
+                  isTargetOcr && targetLocation?.kind === "ocr_image"
+                    ? (el) => {
+                        if (el) targetRef.current = el;
+                      }
+                    : undefined
+                }
+                className="rounded-md border border-line-subtle bg-surface-page p-3.5"
+              >
+                <div className="flex items-center justify-between text-xs text-ink-secondary">
+                  <span className="font-medium text-brand-primary">{u.sourceLabel}</span>
+                  {u.sourceLocation.kind === "ocr_image" &&
+                  u.sourceLocation.ocrConfidence !== undefined ? (
+                    <span className="tabular-nums">
+                      OCR confidence {Math.round(u.sourceLocation.ocrConfidence * 100)}%
+                    </span>
+                  ) : null}
+                </div>
+                <pre className="mt-2 whitespace-pre-wrap font-sans text-xs leading-relaxed text-ink-primary">
+                  <HighlightedText
+                    text={u.content}
+                    highlight={isTargetOcr ? highlightExcerpt : null}
+                  />
+                </pre>
               </div>
-              <pre className="mt-2 whitespace-pre-wrap font-sans text-xs leading-relaxed text-ink-primary">
-                <HighlightedText text={u.content} highlight={highlightExcerpt} />
-              </pre>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     );
@@ -298,8 +289,7 @@ function doesUnitMatchLocation(
   highlightExcerpt?: string | null
 ): boolean {
   if (!targetLocation) {
-    if (!highlightExcerpt) return false;
-    return unit.content.toLowerCase().includes(highlightExcerpt.slice(0, 32).toLowerCase());
+    return doesTextMatchHighlight(unit.content, highlightExcerpt);
   }
   if (
     targetLocation.kind === "section" &&
@@ -311,6 +301,9 @@ function doesUnitMatchLocation(
       unit.sourceLocation.paragraphIndex !== undefined
     ) {
       return unit.sourceLocation.paragraphIndex === targetLocation.paragraphIndex;
+    }
+    if (highlightExcerpt && highlightExcerpt.trim().length >= 8) {
+      return doesTextMatchHighlight(unit.content, highlightExcerpt);
     }
     return true;
   }
@@ -327,13 +320,6 @@ function doesUnitMatchLocation(
     unit.sourceLocation.pathOrHeading === targetLocation.pathOrHeading
   ) {
     return true;
-  }
-  if (highlightExcerpt && highlightExcerpt.trim().length >= 8) {
-    const clean = highlightExcerpt
-      .replace(/\.{3}$/, "")
-      .slice(0, 40)
-      .toLowerCase();
-    return unit.content.toLowerCase().includes(clean);
   }
   return false;
 }
@@ -557,7 +543,15 @@ function PresentationViewer({
               </h3>
             </div>
             <pre className="mt-4 whitespace-pre-wrap font-sans text-sm leading-relaxed text-ink-primary">
-              <HighlightedText text={current.unit.content} highlight={highlightExcerpt} />
+              <HighlightedText
+                text={current.unit.content}
+                highlight={
+                  !targetLocation ||
+                  (targetLocation.kind === "slide" && current.slideNumber === targetSlideNum)
+                    ? highlightExcerpt
+                    : null
+                }
+              />
             </pre>
           </div>
         ) : (

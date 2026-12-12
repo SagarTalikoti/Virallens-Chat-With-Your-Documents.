@@ -48,11 +48,39 @@ function createInMemoryAuthRepo() {
             : null
         );
       },
+      findUserByEmail(email: string) {
+        const normalized = email.trim().toLowerCase();
+        for (const u of users.values()) {
+          if (u.email === normalized) {
+            return Promise.resolve({
+              id: u.id,
+              email: u.email,
+              name: u.name,
+              imageUrl: u.imageUrl,
+              authProvider: "clerk" as const,
+              createdAt: u.createdAt,
+            });
+          }
+        }
+        return Promise.resolve(null);
+      },
       upsertClerkUser(profile: ClerkUserProfile) {
+        const normalized = profile.email.toLowerCase();
+        for (const u of users.values()) {
+          if (u.email === normalized && u.id !== profile.id) {
+            return Promise.reject(
+              Object.assign(new Error("Email already exists"), {
+                statusCode: 409,
+                code: "EMAIL_ALREADY_EXISTS",
+                isOperational: true,
+              })
+            );
+          }
+        }
         const existing = users.get(profile.id);
         const record = {
           id: profile.id,
-          email: profile.email.toLowerCase(),
+          email: normalized,
           name: profile.name,
           imageUrl: profile.imageUrl ?? null,
           authProvider: "clerk" as const,
@@ -269,5 +297,49 @@ describe("Clerk Express JWT verification, CSRF & webhook security (unit)", () =>
     expect(deleteClerkUserSpy).not.toHaveBeenCalledWith("user_2bobKeep01");
     expect(store.users.has("user_2csrfAlice01")).toBe(false);
     expect(store.users.has("user_2bobKeep01")).toBe(true);
+  });
+
+  it("purges orphaned deleted Clerk account and allows verified re-signup with same email", async () => {
+    const store = createInMemoryAuthRepo();
+    const deletionService = {
+      deleteAccountAndData: vi.fn((userId: string) => {
+        store.users.delete(userId);
+        return Promise.resolve({
+          deletedDocumentCount: 1,
+          deletionJobId: null,
+          storageKeysCount: 0,
+        });
+      }),
+    } as unknown as DeletionService;
+
+    await store.repo.upsertClerkUser({
+      id: "user_oldDeleted01",
+      email: "repeat@example.com",
+      emailVerified: true,
+      name: "Old User",
+    });
+
+    const authService = new AuthService(store.repo, deletionService, {
+      clerkPublishableKey: TEST_PK,
+      clerkSecretKey: TEST_SK,
+      clerkJwtKey: keyPair.publicKeyPem,
+      resolveClerkProfile: (userId) => {
+        if (userId === "user_oldDeleted01") {
+          return Promise.resolve(null);
+        }
+        return Promise.resolve({
+          id: userId,
+          email: "repeat@example.com",
+          emailVerified: true,
+          name: "New User",
+        });
+      },
+    });
+
+    const recreated = await authService.authenticateClerkUser("user_newSignedUp02");
+    expect(recreated.id).toBe("user_newSignedUp02");
+    expect(recreated.email).toBe("repeat@example.com");
+    expect(store.users.has("user_oldDeleted01")).toBe(false);
+    expect(store.users.has("user_newSignedUp02")).toBe(true);
   });
 });

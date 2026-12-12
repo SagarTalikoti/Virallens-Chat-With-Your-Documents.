@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
+import { BackendAuthNotice } from "@/components/backend-auth-notice";
 import { BackendWakeNotice } from "@/components/backend-wake-notice";
 import { DashboardOverview } from "@/components/dashboard-overview";
 import { getServerSessionUserResult } from "@/lib/server-auth";
@@ -16,6 +17,9 @@ export default async function DashboardPage() {
   if (session.status === "unauthenticated") {
     redirect("/sign-in");
   }
+  if (session.status === "backend_unauthorized") {
+    return <BackendAuthNotice detail={session.reason} />;
+  }
   if (session.status === "waking") {
     return <BackendWakeNotice detail={session.reason} />;
   }
@@ -28,7 +32,7 @@ export default async function DashboardPage() {
   ]);
 
   return (
-    <AppShell user={user}>
+    <AppShell user={user} initialDocuments={initialDocuments}>
       <DashboardOverview
         user={user}
         initialDocuments={initialDocuments}

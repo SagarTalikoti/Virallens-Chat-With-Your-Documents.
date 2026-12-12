@@ -23,21 +23,19 @@ import {
   CheckCircle2,
   Download,
   Eye,
-  FileCode2,
-  FileSpreadsheet,
-  FileText,
   History,
-  Image as ImageIcon,
   Loader2,
-  Mail,
-  Presentation,
   RefreshCw,
   RotateCcw,
   Search,
   Trash2,
   Upload,
   X,
+  Zap,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { FileTypeBadge } from "./brand-icons";
+import { UploadDropLottie } from "./lottie-animations";
 import {
   ApiRequestError,
   deleteDocument,
@@ -74,24 +72,6 @@ function isStageInFlight(stage: DocumentVersionSummary["processingStage"]): bool
   return stage !== "ready" && stage !== "failed";
 }
 
-function CategoryIcon({ category }: { category: FormatCategory }) {
-  switch (category) {
-    case "spreadsheet":
-      return <FileSpreadsheet className="h-4 w-4 text-ink-secondary" aria-hidden="true" />;
-    case "presentation":
-      return <Presentation className="h-4 w-4 text-ink-secondary" aria-hidden="true" />;
-    case "image":
-      return <ImageIcon className="h-4 w-4 text-ink-secondary" aria-hidden="true" />;
-    case "email":
-      return <Mail className="h-4 w-4 text-ink-secondary" aria-hidden="true" />;
-    case "code":
-    case "web_data":
-      return <FileCode2 className="h-4 w-4 text-ink-secondary" aria-hidden="true" />;
-    default:
-      return <FileText className="h-4 w-4 text-ink-secondary" aria-hidden="true" />;
-  }
-}
-
 export function DocumentWorkspace({
   initialDocuments,
   initialDeletionJobs = [],
@@ -99,9 +79,13 @@ export function DocumentWorkspace({
   initialDocuments: DocumentListItem[];
   initialDeletionJobs?: DeletionJobSummary[];
 }) {
+  const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const replaceInputRef = useRef<HTMLInputElement | null>(null);
   const replaceTargetDocRef = useRef<DocumentListItem | null>(null);
+
+  const [autoOpenChat, setAutoOpenChat] = useState(false);
+  const [autoWatchDocId, setAutoWatchDocId] = useState<string | null>(null);
 
   const [documents, setDocuments] = useState<DocumentListItem[]>(initialDocuments);
   const [deletionJobs, setDeletionJobs] = useState<DeletionJobSummary[]>(initialDeletionJobs);
@@ -201,6 +185,15 @@ export function DocumentWorkspace({
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (!autoOpenChat || !autoWatchDocId) return;
+    const watched = documents.find((d) => d.id === autoWatchDocId);
+    if (watched?.activeVersion?.processingStage === "ready") {
+      setAutoWatchDocId(null);
+      router.push(`/workspace?documentId=${encodeURIComponent(watched.id)}`);
+    }
+  }, [autoOpenChat, autoWatchDocId, documents, router]);
 
   useEffect(() => {
     if (!hasPendingWork) return;
@@ -307,6 +300,9 @@ export function DocumentWorkspace({
           successCount += 1;
           lastSuccessName = res.document.originalFilename;
           lastDetectedFormat = res.document.latestVersion.detectedFormat.toUpperCase();
+          if (autoOpenChat && queueItems.length === 1) {
+            setAutoWatchDocId(res.document.id);
+          }
           setUploadQueue((prev) =>
             prev.map((q) =>
               q.id === item.id
@@ -523,13 +519,53 @@ export function DocumentWorkspace({
         className="sr-only"
       />
 
-      {/* Upload Dropzone */}
-      <section aria-labelledby="upload-heading" className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 id="upload-heading" className="text-sm font-semibold text-ink-primary">
-            Upload file
-          </h2>
-          <span className="text-xs text-ink-secondary">Max 25 MB · Private storage</span>
+      {/* Upload Dropzone Hero */}
+      <section aria-labelledby="upload-heading" className="space-y-4">
+        <div className="flex flex-col items-center justify-between gap-3 sm:flex-row">
+          <div>
+            <h2 id="upload-heading" className="text-sm font-semibold text-ink-primary">
+              Upload documents
+            </h2>
+            <p className="text-xs text-ink-secondary">
+              Max 25 MB per file · Private encrypted storage · Hybrid retrieval &amp; OCR ready
+            </p>
+          </div>
+
+          {/* Mode pill matching reference UI (real Auto-Open toggle) */}
+          <div
+            role="group"
+            aria-label="Upload mode"
+            className="inline-flex items-center rounded-full border border-line-subtle bg-white p-1 shadow-xs"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setAutoOpenChat(false);
+                setAutoWatchDocId(null);
+              }}
+              aria-pressed={!autoOpenChat}
+              className={`rounded-full px-3 py-1 text-xs font-medium transition-all ${
+                !autoOpenChat
+                  ? "bg-surface-secondary text-ink-primary shadow-2xs ring-1 ring-line-subtle"
+                  : "text-ink-secondary hover:text-ink-primary"
+              }`}
+            >
+              Library Queue
+            </button>
+            <button
+              type="button"
+              onClick={() => setAutoOpenChat(true)}
+              aria-pressed={autoOpenChat}
+              className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition-all ${
+                autoOpenChat
+                  ? "bg-brand-tint text-brand-primary ring-1 ring-brand-primary/20"
+                  : "text-ink-secondary hover:text-ink-primary"
+              }`}
+            >
+              <Zap className="h-3 w-3" aria-hidden="true" />
+              <span>Turbo Auto-Chat</span>
+            </button>
+          </div>
         </div>
 
         <div
@@ -539,10 +575,10 @@ export function DocumentWorkspace({
           }}
           onDragLeave={() => setDragging(false)}
           onDrop={onDrop}
-          className={`rounded-lg border border-dashed p-6 text-center transition-colors ${
+          className={`rounded-2xl border border-dashed p-8 text-center transition-all duration-200 ${
             dragging
-              ? "border-brand-primary bg-brand-tint"
-              : "border-line-subtle bg-surface-secondary"
+              ? "border-brand-primary bg-brand-tint/60 shadow-[0_0_0_4px_rgba(99,91,255,0.08)]"
+              : "border-line-subtle bg-gradient-to-b from-white to-surface-secondary/60 hover:border-brand-primary/40"
           }`}
         >
           <input
@@ -561,44 +597,70 @@ export function DocumentWorkspace({
             className="sr-only"
           />
 
-          <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-md border border-line-subtle bg-surface-page text-brand-primary">
+          <UploadDropLottie active={dragging || uploading} />
+
+          <div className="mt-5">
             {uploading ? (
-              <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+              <div className="mx-auto max-w-xs space-y-2.5">
+                <div className="inline-flex items-center gap-2 rounded-xl bg-brand-tint px-4 py-2 text-xs font-semibold text-brand-primary">
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  <span>Uploading &amp; verifying ({uploadProgress}%)</span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-line-subtle">
+                  <div
+                    className="h-full rounded-full bg-vl-gradient transition-all duration-150"
+                    style={{ width: `${uploadProgress}%` }}
+                  />
+                </div>
+              </div>
             ) : (
-              <Upload className="h-5 w-5" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex min-w-[240px] items-center justify-center gap-2 rounded-xl bg-vl-gradient px-6 py-3 text-sm font-semibold text-white shadow-[0_6px_20px_rgba(99,91,255,0.28)] transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_10px_24px_rgba(99,91,255,0.34)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
+              >
+                <Upload className="h-4 w-4" aria-hidden="true" />
+                <span>Click or drag here to upload</span>
+              </button>
             )}
           </div>
 
-          <p className="mt-3 text-sm font-medium text-ink-primary">
-            {uploading
-              ? `Uploading & inspecting file (${uploadProgress}%)`
-              : "Drag and drop a supported file here, or choose a file"}
-          </p>
-          <p className="mt-1 text-xs text-ink-secondary">
-            Documents (PDF, DOCX, DOC, TXT, RTF, ODT), Spreadsheets (XLSX, XLS, CSV, ODS),
-            Presentations (PPTX, PPT, ODP), Web/Data (HTML, XML, JSON, MD), Email (EML, MSG), Images
-            (PNG, JPG, TIFF, WEBP), and Source Code.
+          <p className="mx-auto mt-4 max-w-xl text-xs leading-relaxed text-ink-secondary">
+            File types supported: PDF, DOCX, DOC, TXT, RTF, ODT, XLSX, XLS, CSV, ODS, PPTX, PPT,
+            ODP, HTML, XML, JSON, MD, EML, MSG, Images &amp; Source Code · Max file size: 25 MB
           </p>
 
-          {uploading ? (
-            <div className="mx-auto mt-4 max-w-xs">
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-line-subtle">
-                <div
-                  className="h-full bg-brand-primary transition-all"
-                  style={{ width: `${uploadProgress}%` }}
-                />
-              </div>
-            </div>
-          ) : (
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-line-subtle bg-white px-3 py-1.5 text-xs font-medium text-ink-primary shadow-2xs">
+              <span>Multi-format indexing</span>
+            </span>
             <button
               type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="mt-4 inline-flex items-center gap-2 rounded-md bg-brand-primary px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
+              role="switch"
+              aria-checked={autoOpenChat}
+              onClick={() => setAutoOpenChat((v) => !v)}
+              className="inline-flex items-center gap-2 rounded-full border border-line-subtle bg-white px-3 py-1.5 text-xs font-medium text-ink-primary shadow-2xs transition-colors hover:bg-surface-secondary"
             >
-              <Upload className="h-4 w-4" aria-hidden="true" />
-              <span>Select file(s)</span>
+              <span>Auto-open Chat</span>
+              <span
+                className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                  autoOpenChat ? "bg-brand-primary" : "bg-slate-200"
+                }`}
+              >
+                <span
+                  className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
+                    autoOpenChat ? "translate-x-3.5" : "translate-x-0.5"
+                  }`}
+                />
+              </span>
             </button>
-          )}
+            <Link
+              href="/workspace"
+              className="inline-flex items-center gap-1.5 rounded-full border border-line-subtle bg-white px-3 py-1.5 text-xs font-medium text-ink-primary shadow-2xs transition-colors hover:border-brand-primary/40 hover:text-brand-primary"
+            >
+              <span>Open Chat Workspace</span>
+            </Link>
+          </div>
         </div>
 
         {uploadQueue.length > 1 ||
@@ -722,7 +784,7 @@ export function DocumentWorkspace({
           </div>
         </div>
 
-        <div className="overflow-hidden rounded-lg border border-line-subtle bg-surface-page">
+        <div className="overflow-hidden rounded-2xl border border-line-subtle bg-surface-page shadow-2xs">
           {loadingList ? (
             <div className="flex items-center justify-center gap-2 p-10 text-sm text-ink-secondary">
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -749,10 +811,14 @@ export function DocumentWorkspace({
 
                 return (
                   <div key={doc.id} data-testid={`document-row-${doc.id}`}>
-                    <div className="flex flex-col justify-between gap-3 px-4 py-3.5 lg:flex-row lg:items-center">
+                    <div className="flex flex-col justify-between gap-3 px-4 py-3.5 transition-colors hover:bg-surface-secondary/50 lg:flex-row lg:items-center">
                       <div className="flex min-w-0 items-start gap-3">
-                        <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line-subtle bg-surface-secondary">
-                          <CategoryIcon category={displayVersion.formatCategory} />
+                        <div className="mt-0.5">
+                          <FileTypeBadge
+                            formatCategory={displayVersion.formatCategory}
+                            detectedFormat={displayVersion.detectedFormat}
+                            size="md"
+                          />
                         </div>
                         <div className="min-w-0">
                           <p className="truncate text-sm font-medium text-ink-primary">

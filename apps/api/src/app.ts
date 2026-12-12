@@ -159,6 +159,7 @@ export function createApp(options: CreateAppOptions): Express {
       clerkJwtKey: options.auth.clerkJwtKey,
       authorizedParties: allowedOrigins,
       authService: sharedAuthService,
+      logger: options.logger,
     });
 
     app.use(

@@ -21,6 +21,7 @@ const GeminiGenerateResponseSchema = z.object({
           parts: z.array(
             z.object({
               text: z.string().optional(),
+              thought: z.boolean().optional(),
             })
           ),
         }),
@@ -133,6 +134,7 @@ export class GeminiLlmProvider implements LlmProvider {
         const parsed = GeminiGenerateResponseSchema.safeParse(json);
         const text = parsed.success
           ? parsed.data.candidates[0]?.content.parts
+              .filter((p) => !p.thought)
               .map((p) => p.text ?? "")
               .join("")
               .trim()

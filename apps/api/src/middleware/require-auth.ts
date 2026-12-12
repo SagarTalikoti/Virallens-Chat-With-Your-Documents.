@@ -1,5 +1,6 @@
 import { verifyToken } from "@clerk/express";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
+import type pino from "pino";
 import { UnauthorizedError } from "../lib/errors.js";
 import type { AuthService } from "../modules/auth/auth.service.js";
 
@@ -8,6 +9,7 @@ export interface RequireAuthOptions {
   clerkJwtKey?: string;
   authorizedParties?: string[];
   authService: AuthService;
+  logger?: pino.Logger;
 }
 
 function extractRequestToken(req: Request): string | null {
@@ -42,13 +44,19 @@ export function createRequireAuthMiddleware(options: RequireAuthOptions): Reques
         const verified = await verifyToken(token, {
           secretKey: options.clerkSecretKey,
           jwtKey: options.clerkJwtKey || undefined,
+          clockSkewInMs: 15_000,
           authorizedParties:
             options.authorizedParties && options.authorizedParties.length > 0
               ? options.authorizedParties
               : undefined,
         });
         subject = typeof verified.sub === "string" ? verified.sub.trim() : undefined;
-      } catch {
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : "unknown_verification_error";
+        options.logger?.warn(
+          { requestId: req.requestId, path: req.path, reason },
+          "Clerk session JWT verification rejected"
+        );
         next(new UnauthorizedError("Session token is invalid or expired.", "UNAUTHORIZED"));
         return;
       }

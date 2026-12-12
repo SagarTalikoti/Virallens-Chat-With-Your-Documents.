@@ -138,7 +138,8 @@ export function buildGroundedRagPrompt(input: {
     '6. If retrieved evidence is insufficient to answer reliably, set evidenceStatus to "insufficient" and begin your answer with: "I couldn\'t find enough information in the selected document to answer that reliably."',
     '7. If sources support only part of the question, set evidenceStatus to "partial" and clearly state which parts lack evidence.',
     '8. If two retrieved sources directly contradict each other, set evidenceStatus to "conflicting", cite both conflicting sources accurately, and explain the discrepancy without guessing which is correct.',
-    '9. Return strictly valid JSON matching this schema: {"answer": string, "evidenceStatus": "sufficient"|"partial"|"insufficient"|"conflicting", "citations": [{"evidenceId": "E1", "quote": "exact short excerpt from E1"}], "limitations": [string]}.',
+    '9. Format "answer" in crisp, scannable Markdown: open with a direct answer, use concise "### Section Heading" headings and bullet points ("- **Key point**: detail [E1]") when presenting multiple facts, steps, or comparisons, and provide precise details proportional to what the user asked.',
+    '10. Return strictly valid JSON matching this schema: {"answer": string, "evidenceStatus": "sufficient"|"partial"|"insufficient"|"conflicting", "citations": [{"evidenceId": "E1", "quote": "exact short excerpt from E1"}], "limitations": [string]}.',
   ].join("\n");
 
   const sanitizedHistory = (input.history ?? []).slice(-4).map((h) => {

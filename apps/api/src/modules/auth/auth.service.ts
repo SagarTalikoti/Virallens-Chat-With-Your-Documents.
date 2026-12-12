@@ -38,7 +38,17 @@ export class AuthService {
       config.resolveClerkProfile ??
       (async (userId: string): Promise<ClerkUserProfile | null> => {
         try {
-          const clerkUser = await this.clerkClient.users.getUser(userId);
+          let clerkUser;
+          try {
+            clerkUser = await this.clerkClient.users.getUser(userId);
+          } catch (firstErr) {
+            if (isClerkNotFoundError(firstErr)) {
+              throw firstErr;
+            }
+            // Retry once on transient network hiccups when contacting Clerk API from container
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            clerkUser = await this.clerkClient.users.getUser(userId);
+          }
           const primaryEmail =
             clerkUser.emailAddresses.find((e) => e.id === clerkUser.primaryEmailAddressId) ??
             clerkUser.emailAddresses[0];
@@ -76,6 +86,23 @@ export class AuthService {
     const profile = await this.resolveClerkProfile(userId);
     if (!profile) {
       throw new UnauthorizedError("Unable to verify user identity from Clerk.", "UNAUTHORIZED");
+    }
+
+    if (typeof this.repo.findUserByEmail === "function") {
+      const existingByEmail = await this.repo.findUserByEmail(profile.email);
+      if (
+        existingByEmail &&
+        existingByEmail.id !== profile.id &&
+        existingByEmail.authProvider === "clerk" &&
+        profile.emailVerified
+      ) {
+        // Re-signup after an external Clerk deletion (e.g. Clerk UserProfile or Dashboard):
+        // verify the old Clerk user is actually gone (404) before purging orphaned records.
+        const oldClerkUser = await this.resolveClerkProfile(existingByEmail.id);
+        if (!oldClerkUser) {
+          await this.deletionService.deleteAccountAndData(existingByEmail.id);
+        }
+      }
     }
 
     return this.repo.upsertClerkUser(profile);

@@ -5,13 +5,15 @@ import { getServerApiUrl } from "./env";
 export type ServerSessionResult =
   | { status: "authenticated"; user: AuthUser }
   | { status: "unauthenticated" }
-  | { status: "waking"; reason: string };
+  | { status: "waking"; reason: string }
+  | { status: "backend_unauthorized"; reason: string };
 
 export interface ServerSessionDeps {
   getAuth?: () => Promise<{ userId: string | null; getToken: () => Promise<string | null> }>;
   fetchFn?: typeof fetch;
   apiBaseUrl?: string;
   timeoutMs?: number;
+  tokenRetryDelayMs?: number;
 }
 
 const DEFAULT_SSR_AUTH_TIMEOUT_MS = 15_000;
@@ -23,15 +25,24 @@ export async function getServerSessionUserResult(
   const getAuth = deps.getAuth ?? auth;
   const fetchFn = deps.fetchFn ?? fetch;
   const timeoutMs = deps.timeoutMs ?? DEFAULT_SSR_AUTH_TIMEOUT_MS;
+  const tokenRetryDelayMs = deps.tokenRetryDelayMs ?? 150;
 
   const authObj = await getAuth();
   if (!authObj.userId) {
     return { status: "unauthenticated" };
   }
 
-  const token = await authObj.getToken();
+  let token = await authObj.getToken();
+  if (!token && tokenRetryDelayMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, tokenRetryDelayMs));
+    token = await authObj.getToken();
+  }
   if (!token) {
-    return { status: "unauthenticated" };
+    // Clerk userId exists (signed in), so never redirect back to /sign-in (which causes a loop).
+    return {
+      status: "waking",
+      reason: "Finishing Clerk session token initialization...",
+    };
   }
 
   try {
@@ -44,8 +55,14 @@ export async function getServerSessionUserResult(
       signal: AbortSignal.timeout(timeoutMs),
     });
 
-    if (res.status === 401) {
-      return { status: "unauthenticated" };
+    if (res.status === 401 || res.status === 403) {
+      return {
+        status: "backend_unauthorized",
+        reason:
+          "Your Clerk browser session is active, but the Express API rejected the JWT (HTTP " +
+          String(res.status) +
+          "). Confirm backend CLERK_SECRET_KEY / NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY match your frontend instance.",
+      };
     }
     if (res.status === 502 || res.status === 503 || res.status === 504) {
       return {
@@ -92,7 +109,7 @@ export async function getServerSessionUser(
     if (result.status === "authenticated") {
       return result.user;
     }
-    if (result.status === "waking") {
+    if (result.status === "waking" || result.status === "backend_unauthorized") {
       if (options.allowBackendFailure) return null;
       throw new Error(result.reason);
     }

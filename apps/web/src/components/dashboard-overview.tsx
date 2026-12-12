@@ -1,367 +1,501 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import type { AuthUser, DeletionJobSummary, DocumentListItem } from "@virallens/shared";
+import { PROCESSING_STAGE_LABELS, type ProcessingStage } from "@virallens/shared";
+import { AlertCircle, ArrowRight, RotateCcw, Upload } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { FileTypeBadge } from "@/components/brand-icons";
+import { PreparingDocLottie, UploadDropLottie } from "@/components/lottie-animations";
 import {
-  PROCESSING_STAGE_LABELS,
-  type AuthUser,
-  type ConversationSummary,
-  type DeletionJobSummary,
-  type DocumentListItem,
-} from "@virallens/shared";
-import {
-  AlertCircle,
-  ArrowRight,
-  CheckCircle2,
-  Clock,
-  FileText,
-  FolderOpen,
-  MessageSquareText,
-  Trash2,
-  Upload,
-} from "lucide-react";
-import { listConversations, listDeletionJobs, listDocuments } from "@/lib/api-client";
+  ApiRequestError,
+  getDocumentStatus,
+  retryDeletionJob,
+  retryDocumentExtraction,
+  uploadDocumentWithProgress,
+} from "@/lib/api-client";
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+
+type UploadPhase = "idle" | "uploading" | "preparing" | "error";
+
+interface UploadTrackState {
+  phase: UploadPhase;
+  filename: string;
+  documentId: string | null;
+  progressPct: number;
+  stage: ProcessingStage | null;
+  errorMessage: string | null;
 }
 
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
-}
+const STAGE_MESSAGES: Record<ProcessingStage, string> = {
+  uploaded: "Queued for extraction...",
+  extracting_text: "Extracting document content...",
+  processing_pages: "Mapping pages & tables...",
+  chunking: "Organizing document sections...",
+  generating_embeddings: "Building semantic index...",
+  indexing: "Finalizing workspace...",
+  ready: "Opening Chat Workspace...",
+  failed: "Processing failed.",
+};
 
 export function DashboardOverview({
-  user,
-  initialDocuments,
-  initialConversations,
-  initialDeletionJobs,
+  initialDocuments = [],
+  initialDeletionJobs = [],
 }: {
   user: AuthUser;
-  initialDocuments: DocumentListItem[];
-  initialConversations: ConversationSummary[];
-  initialDeletionJobs: DeletionJobSummary[];
+  initialDocuments?: DocumentListItem[];
+  initialConversations?: unknown[];
+  initialDeletionJobs?: DeletionJobSummary[];
 }) {
-  const [documents, setDocuments] = useState<DocumentListItem[]>(initialDocuments);
-  const [conversations, setConversations] = useState<ConversationSummary[]>(initialConversations);
+  const router = useRouter();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMountedRef = useRef(true);
+
+  const [dragActive, setDragActive] = useState(false);
   const [deletionJobs, setDeletionJobs] = useState<DeletionJobSummary[]>(initialDeletionJobs);
+  const [retryingDeletionId, setRetryingDeletionId] = useState<string | null>(null);
+  const [uploadState, setUploadState] = useState<UploadTrackState>({
+    phase: "idle",
+    filename: "",
+    documentId: null,
+    progressPct: 0,
+    stage: null,
+    errorMessage: null,
+  });
 
   useEffect(() => {
-    setDocuments(initialDocuments);
-    setConversations(initialConversations);
-    setDeletionJobs(initialDeletionJobs);
-  }, [initialDocuments, initialConversations, initialDeletionJobs]);
-
-  useEffect(() => {
-    let cancelled = false;
-    void Promise.all([listDocuments(), listConversations(), listDeletionJobs()])
-      .then(([docsRes, convRes, delRes]) => {
-        if (cancelled) return;
-        setDocuments(docsRes.documents);
-        setConversations(convRes.conversations);
-        setDeletionJobs(delRes.jobs);
-      })
-      .catch(() => undefined);
+    isMountedRef.current = true;
     return () => {
-      cancelled = true;
+      isMountedRef.current = false;
+      if (pollTimerRef.current) {
+        clearTimeout(pollTimerRef.current);
+      }
     };
   }, []);
 
-  const hasPendingWork =
-    documents.some(
-      (d) =>
-        d.latestVersion.processingStage !== "ready" && d.latestVersion.processingStage !== "failed"
-    ) || deletionJobs.some((j) => j.status === "pending" || j.status === "processing");
+  const pollUntilReady = useCallback(
+    (docId: string, filename: string) => {
+      const check = async () => {
+        if (!isMountedRef.current) return;
+        try {
+          const status = await getDocumentStatus(docId);
+          if (!isMountedRef.current) return;
 
-  useEffect(() => {
-    if (!hasPendingWork) return;
-    const timer = setInterval(() => {
-      void Promise.all([listDocuments(), listConversations(), listDeletionJobs()])
-        .then(([docsRes, convRes, delRes]) => {
-          setDocuments(docsRes.documents);
-          setConversations(convRes.conversations);
-          setDeletionJobs(delRes.jobs);
-        })
-        .catch(() => undefined);
-    }, 3000);
-    return () => clearInterval(timer);
-  }, [hasPendingWork]);
+          if (status.processingStage === "ready") {
+            setUploadState({
+              phase: "preparing",
+              filename,
+              documentId: docId,
+              progressPct: 100,
+              stage: "ready",
+              errorMessage: null,
+            });
+            router.refresh();
+            router.push(`/workspace?documentId=${encodeURIComponent(docId)}`);
+            return;
+          }
 
-  const readyDocsCount = documents.filter(
-    (d) =>
-      d.activeVersion?.processingStage === "ready" || d.latestVersion.processingStage === "ready"
-  ).length;
-  const pendingDocsCount = documents.filter(
-    (d) =>
-      d.latestVersion.processingStage !== "ready" && d.latestVersion.processingStage !== "failed"
-  ).length;
-  const failedDocsCount = documents.filter(
-    (d) => d.latestVersion.processingStage === "failed"
-  ).length;
-  const activeDeletions = deletionJobs.filter((j) => j.status !== "completed");
+          if (status.processingStage === "failed") {
+            setUploadState({
+              phase: "error",
+              filename,
+              documentId: docId,
+              progressPct: 100,
+              stage: "failed",
+              errorMessage:
+                status.errorMessage ||
+                "We could not extract readable content from this document.",
+            });
+            return;
+          }
 
-  const recentDocuments = documents.slice(0, 5);
-  const recentConversations = conversations.slice(0, 5);
+          setUploadState((prev) => ({
+            ...prev,
+            phase: "preparing",
+            stage: status.processingStage,
+          }));
+          pollTimerRef.current = setTimeout(() => {
+            void check();
+          }, 550);
+        } catch (err) {
+          if (!isMountedRef.current) return;
+          const msg =
+            err instanceof ApiRequestError
+              ? err.message
+              : "Lost connection while checking processing status.";
+          setUploadState((prev) => ({
+            ...prev,
+            phase: "error",
+            errorMessage: msg,
+          }));
+        }
+      };
+
+      void check();
+    },
+    [router]
+  );
+
+  async function startUpload(file: File) {
+    if (pollTimerRef.current) {
+      clearTimeout(pollTimerRef.current);
+    }
+
+    if (file.size === 0) {
+      setUploadState({
+        phase: "error",
+        filename: file.name,
+        documentId: null,
+        progressPct: 0,
+        stage: "failed",
+        errorMessage: "This file appears empty (0 bytes). Please choose a valid document.",
+      });
+      return;
+    }
+
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setUploadState({
+        phase: "error",
+        filename: file.name,
+        documentId: null,
+        progressPct: 0,
+        stage: "failed",
+        errorMessage: "File exceeds the 25 MB upload limit.",
+      });
+      return;
+    }
+
+    setUploadState({
+      phase: "uploading",
+      filename: file.name,
+      documentId: null,
+      progressPct: 8,
+      stage: "uploaded",
+      errorMessage: null,
+    });
+
+    try {
+      const response = await uploadDocumentWithProgress(file, {
+        onProgress: (pct) => {
+          if (!isMountedRef.current) return;
+          setUploadState((prev) =>
+            prev.phase === "uploading" ? { ...prev, progressPct: Math.max(8, pct) } : prev
+          );
+        },
+      });
+
+      if (!isMountedRef.current) return;
+
+      const docId = response.document.id;
+      const latestStage = response.document.latestVersion.processingStage;
+
+      if (latestStage === "ready") {
+        setUploadState({
+          phase: "preparing",
+          filename: file.name,
+          documentId: docId,
+          progressPct: 100,
+          stage: "ready",
+          errorMessage: null,
+        });
+        router.refresh();
+        router.push(`/workspace?documentId=${encodeURIComponent(docId)}`);
+        return;
+      }
+
+      if (latestStage === "failed") {
+        setUploadState({
+          phase: "error",
+          filename: file.name,
+          documentId: docId,
+          progressPct: 100,
+          stage: "failed",
+          errorMessage:
+            response.document.latestVersion.errorMessage || "Document processing failed.",
+        });
+        return;
+      }
+
+      setUploadState({
+        phase: "preparing",
+        filename: file.name,
+        documentId: docId,
+        progressPct: 100,
+        stage: latestStage,
+        errorMessage: null,
+      });
+
+      pollUntilReady(docId, file.name);
+    } catch (err) {
+      if (!isMountedRef.current) return;
+      const msg =
+        err instanceof ApiRequestError
+          ? err.message
+          : "Upload failed. Please check the file format and try again.";
+      setUploadState({
+        phase: "error",
+        filename: file.name,
+        documentId: null,
+        progressPct: 0,
+        stage: "failed",
+        errorMessage: msg,
+      });
+    }
+  }
+
+  async function handleRetryProcessing() {
+    if (!uploadState.documentId) {
+      resetUploadState();
+      return;
+    }
+    try {
+      const docId = uploadState.documentId;
+      setUploadState((prev) => ({
+        ...prev,
+        phase: "preparing",
+        stage: "uploaded",
+        errorMessage: null,
+      }));
+      await retryDocumentExtraction(docId);
+      pollUntilReady(docId, uploadState.filename);
+    } catch (err) {
+      const msg =
+        err instanceof ApiRequestError ? err.message : "Could not retry processing.";
+      setUploadState((prev) => ({
+        ...prev,
+        phase: "error",
+        errorMessage: msg,
+      }));
+    }
+  }
+
+  function resetUploadState() {
+    if (pollTimerRef.current) {
+      clearTimeout(pollTimerRef.current);
+    }
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+    setUploadState({
+      phase: "idle",
+      filename: "",
+      documentId: null,
+      progressPct: 0,
+      stage: null,
+      errorMessage: null,
+    });
+  }
+
+  async function handleRetryDeletion(jobId: string) {
+    setRetryingDeletionId(jobId);
+    try {
+      const updated = await retryDeletionJob(jobId);
+      setDeletionJobs((prev) => prev.map((j) => (j.id === jobId ? updated : j)));
+    } finally {
+      setRetryingDeletionId(null);
+    }
+  }
+
+  const activeDeletions = deletionJobs.filter((job) => job.status !== "completed");
+  const latestReadyDoc = initialDocuments.find(
+    (d) => d.latestVersion.processingStage === "ready"
+  );
 
   return (
-    <div className="space-y-8">
-      {/* Welcome & Primary Actions */}
-      <header className="flex flex-col justify-between gap-4 border-b border-line-subtle pb-6 sm:flex-row sm:items-center">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-ink-primary">
-            Welcome, {user.name}
+    <div className="flex min-h-[calc(100vh-5rem)] flex-col items-center justify-center py-6">
+      <div className="w-full max-w-[740px] space-y-6 animate-vl-fade-up">
+        {/* Clean Centered Header */}
+        <div className="text-center">
+          <h1 className="text-[28px] font-bold tracking-tight text-ink-primary sm:text-[32px]">
+            Upload &amp; Inspect Documents
           </h1>
-          <p className="mt-1 text-sm text-ink-secondary">
-            Manage uploaded documents, monitor ingestion status, and continue evidence-grounded
-            Q&amp;A.
+          <p className="mt-2 text-sm text-ink-secondary">
+            Add any PDF, spreadsheet, presentation, image, or source file to analyze it in the workspace.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <Link
-            href="/documents"
-            data-testid="dashboard-upload-cta"
-            className="inline-flex items-center gap-2 rounded-md bg-brand-primary px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
-          >
-            <Upload className="h-4 w-4" aria-hidden="true" />
-            <span>Upload document</span>
-          </Link>
-          <Link
-            href="/workspace"
-            data-testid="dashboard-chat-cta"
-            className="inline-flex items-center gap-2 rounded-md border border-line-subtle bg-surface-page px-3.5 py-2 text-sm font-medium text-ink-primary transition-colors hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2"
-          >
-            <MessageSquareText className="h-4 w-4 text-ink-secondary" aria-hidden="true" />
-            <span>Open Chat Workspace</span>
-          </Link>
-        </div>
-      </header>
+        {/* Hidden Native Input */}
+        <input
+          ref={fileInputRef}
+          type="file"
+          data-testid="home-upload-input"
+          className="sr-only"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) {
+              void startUpload(file);
+            }
+          }}
+        />
 
-      {/* Real Workspace Summary Strip (no fabricated metrics) */}
-      <section aria-label="Workspace overview" className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="rounded-lg border border-line-subtle bg-surface-page px-4 py-3">
-          <p className="text-xs font-medium text-ink-secondary">Total documents</p>
-          <p
-            data-testid="stat-total-documents"
-            className="mt-1 text-xl font-semibold text-ink-primary tabular-nums"
+        {/* Idle Minimal Upload Surface */}
+        {uploadState.phase === "idle" ? (
+          <div
+            data-testid="home-upload-dropzone"
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragActive(true);
+            }}
+            onDragLeave={() => setDragActive(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragActive(false);
+              const file = e.dataTransfer.files?.[0];
+              if (file) {
+                void startUpload(file);
+              }
+            }}
+            onClick={() => fileInputRef.current?.click()}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                fileInputRef.current?.click();
+              }
+            }}
+            className={`cursor-pointer rounded-2xl border border-dashed px-6 py-12 text-center transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
+              dragActive
+                ? "border-brand-primary bg-[#F6F6FF] shadow-[0_14px_40px_rgba(99,91,255,0.12)]"
+                : "border-[#D4D9E6] bg-surface-page shadow-[0_8px_32px_rgba(15,23,42,0.04)] hover:border-brand-primary/50"
+            }`}
           >
-            {documents.length}
-          </p>
-        </div>
-        <div className="rounded-lg border border-line-subtle bg-surface-page px-4 py-3">
-          <p className="text-xs font-medium text-ink-secondary">Ready for Q&amp;A</p>
-          <p
-            data-testid="stat-ready-documents"
-            className="mt-1 text-xl font-semibold text-status-success tabular-nums"
-          >
-            {readyDocsCount}
-          </p>
-        </div>
-        <div className="rounded-lg border border-line-subtle bg-surface-page px-4 py-3">
-          <p className="text-xs font-medium text-ink-secondary">Processing / Failed</p>
-          <p className="mt-1 text-xl font-semibold text-ink-primary tabular-nums">
-            {pendingDocsCount} /{" "}
-            <span className={failedDocsCount > 0 ? "text-status-error" : "text-ink-secondary"}>
-              {failedDocsCount}
-            </span>
-          </p>
-        </div>
-        <div className="rounded-lg border border-line-subtle bg-surface-page px-4 py-3">
-          <p className="text-xs font-medium text-ink-secondary">Conversations</p>
-          <p
-            data-testid="stat-total-conversations"
-            className="mt-1 text-xl font-semibold text-ink-primary tabular-nums"
-          >
-            {conversations.length}
-          </p>
-        </div>
-      </section>
+            <UploadDropLottie active={dragActive} />
 
-      {/* Active/Failed Deletion Cleanup Notice */}
-      {activeDeletions.length > 0 ? (
-        <section
-          aria-label="Active deletion jobs"
-          className="flex flex-col justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-status-warning sm:flex-row sm:items-center"
-        >
-          <div className="flex items-center gap-2">
-            <Trash2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>
-              {activeDeletions.length} deletion cleanup job(s) pending or needing attention.
-            </span>
+            <div className="mt-3">
+              <span
+                data-testid="home-upload-trigger"
+                className="inline-flex items-center gap-2 rounded-xl bg-vl-gradient px-7 py-3 text-sm font-semibold text-white shadow-[0_6px_20px_rgba(99,91,255,0.28)] transition-transform duration-150 hover:scale-[1.01]"
+              >
+                <Upload className="h-4 w-4" aria-hidden="true" />
+                <span>Click or drag here to upload</span>
+              </span>
+            </div>
+
+            <p className="mt-5 text-xs text-ink-secondary">
+              Supported: PDF, DOCX, XLSX, PPTX, CSV, Markdown, Images, Email &amp; Code · Max 25 MB
+            </p>
           </div>
-          <Link href="/documents" className="font-medium underline hover:text-ink-primary">
-            View cleanup queue
-          </Link>
-        </section>
-      ) : null}
-
-      {/* Two-Column Recent Activity Grid */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Recent Documents */}
-        <section aria-labelledby="recent-docs-heading" className="space-y-3 lg:col-span-7">
-          <div className="flex items-center justify-between">
-            <h2 id="recent-docs-heading" className="text-sm font-semibold text-ink-primary">
-              Recent documents
+        ) : uploadState.phase === "error" ? (
+          /* Clean Error / Retry Card */
+          <div
+            data-testid="home-upload-error"
+            className="mx-auto max-w-[500px] rounded-2xl border border-red-200 bg-surface-page p-8 text-center shadow-[0_10px_30px_rgba(15,23,42,0.05)] animate-vl-fade-up"
+          >
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-status-error">
+              <AlertCircle className="h-6 w-6" aria-hidden="true" />
+            </div>
+            <h2 className="mt-4 text-base font-semibold text-ink-primary">
+              Could not prepare {uploadState.filename || "document"}
             </h2>
+            <p className="mt-2 text-xs leading-relaxed text-status-error">
+              {uploadState.errorMessage}
+            </p>
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+              {uploadState.documentId ? (
+                <button
+                  type="button"
+                  onClick={() => void handleRetryProcessing()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-brand-primary px-4 py-2 text-xs font-semibold text-white hover:bg-brand-hover"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Retry processing</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={resetUploadState}
+                className="rounded-xl border border-line-subtle bg-surface-page px-4 py-2 text-xs font-medium text-ink-primary hover:bg-surface-secondary"
+              >
+                Upload another file
+              </button>
+            </div>
+          </div>
+        ) : (
+          /* Preparing... Animated Lottie State matching video */
+          <div
+            data-testid="home-preparing-state"
+            className="mx-auto max-w-[460px] rounded-2xl border border-line-subtle bg-surface-page px-8 py-12 text-center shadow-[0_12px_36px_rgba(15,23,42,0.05)] animate-vl-fade-up"
+          >
+            <PreparingDocLottie />
+
+            <h2 className="mt-3 text-lg font-semibold tracking-tight text-ink-primary">
+              Preparing...
+            </h2>
+            <p className="mt-1 truncate text-xs font-medium text-ink-secondary">
+              {uploadState.filename}
+            </p>
+
+            <div className="mx-auto mt-5 h-1.5 w-full max-w-[260px] overflow-hidden rounded-full bg-surface-secondary">
+              <div
+                className="h-full rounded-full bg-vl-gradient transition-all duration-300"
+                style={{
+                  width:
+                    uploadState.phase === "uploading"
+                      ? `${uploadState.progressPct}%`
+                      : uploadState.stage === "ready"
+                        ? "100%"
+                        : "78%",
+                }}
+              />
+            </div>
+
+            <p className="mt-3 text-xs text-ink-secondary">
+              {uploadState.phase === "uploading"
+                ? `Uploading (${uploadState.progressPct}%)...`
+                : uploadState.stage
+                  ? STAGE_MESSAGES[uploadState.stage] ??
+                    PROCESSING_STAGE_LABELS[uploadState.stage]
+                  : "Preparing workspace..."}
+            </p>
+          </div>
+        )}
+
+        {/* Minimal resume shortcut if the user already has a ready document */}
+        {uploadState.phase === "idle" && latestReadyDoc ? (
+          <div className="flex justify-center">
             <Link
-              href="/documents"
-              className="inline-flex items-center gap-1 text-xs font-medium text-brand-primary hover:text-brand-hover"
+              href={`/workspace?documentId=${encodeURIComponent(latestReadyDoc.id)}`}
+              className="inline-flex items-center gap-2 rounded-full border border-line-subtle bg-surface-page px-4 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:border-brand-primary/40 hover:text-ink-primary"
             >
-              <span>All documents</span>
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              <FileTypeBadge
+                formatCategory={latestReadyDoc.latestVersion.formatCategory}
+                detectedFormat={latestReadyDoc.latestVersion.detectedFormat}
+                size="sm"
+              />
+              <span className="max-w-[240px] truncate">{latestReadyDoc.title}</span>
+              <ArrowRight className="h-3.5 w-3.5 text-brand-primary" aria-hidden="true" />
             </Link>
           </div>
+        ) : null}
 
-          <div className="overflow-hidden rounded-lg border border-line-subtle bg-surface-page">
-            {recentDocuments.length === 0 ? (
-              <div className="p-8 text-center">
-                <FolderOpen className="mx-auto h-7 w-7 text-ink-secondary" aria-hidden="true" />
-                <p className="mt-2 text-sm font-medium text-ink-primary">No documents yet</p>
-                <p className="mt-1 text-xs text-ink-secondary">
-                  Upload a PDF, Word file, spreadsheet, presentation, email, image, or source file
-                  to begin asking grounded questions.
-                </p>
-                <Link
-                  href="/documents"
-                  className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-brand-primary px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-hover"
+        {/* Surface background cleanup failures only when active */}
+        {activeDeletions.length > 0 ? (
+          <div className="mx-auto max-w-[540px] rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-ink-primary">
+            <div className="flex items-center justify-between gap-3">
+              <span className="font-medium">
+                {activeDeletions.length} storage cleanup{" "}
+                {activeDeletions.length === 1 ? "task" : "tasks"} in queue
+              </span>
+              {activeDeletions.some((j) => j.status === "failed") ? (
+                <button
+                  type="button"
+                  disabled={retryingDeletionId !== null}
+                  onClick={() => {
+                    const failed = activeDeletions.find((j) => j.status === "failed");
+                    if (failed) void handleRetryDeletion(failed.id);
+                  }}
+                  className="font-semibold text-brand-primary hover:underline"
                 >
-                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Go to Upload</span>
-                </Link>
-              </div>
-            ) : (
-              <div className="divide-y divide-line-subtle">
-                {recentDocuments.map((doc) => {
-                  const active =
-                    doc.activeVersion ?? (doc.latestVersion.isActive ? doc.latestVersion : null);
-                  const latest = doc.latestVersion;
-                  const display = active ?? latest;
-                  const canOpen = Boolean(active) || latest.extractionStatus === "succeeded";
-
-                  return (
-                    <div
-                      key={doc.id}
-                      className="flex flex-col justify-between gap-3 px-4 py-3 sm:flex-row sm:items-center"
-                    >
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex items-center gap-2">
-                          <FileText
-                            className="h-4 w-4 shrink-0 text-ink-secondary"
-                            aria-hidden="true"
-                          />
-                          <p className="truncate text-sm font-medium text-ink-primary">
-                            {doc.title}
-                          </p>
-                        </div>
-                        <p className="truncate text-xs text-ink-secondary tabular-nums">
-                          {display.detectedFormat.toUpperCase()} ·{" "}
-                          {formatBytes(display.fileSizeBytes)} ·{" "}
-                          {active ? `Active v${active.versionNumber}` : `v${latest.versionNumber}`}{" "}
-                          · {formatDate(doc.updatedAt)}
-                        </p>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-2">
-                        {active ? (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-status-success">
-                            <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                            Ready
-                          </span>
-                        ) : latest.processingStage === "failed" ? (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-medium text-status-error">
-                            <AlertCircle className="h-3 w-3" aria-hidden="true" />
-                            Failed
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-line-subtle bg-surface-secondary px-2 py-0.5 text-[11px] font-medium text-ink-secondary">
-                            <Clock className="h-3 w-3" aria-hidden="true" />
-                            {PROCESSING_STAGE_LABELS[latest.processingStage]}
-                          </span>
-                        )}
-
-                        {canOpen ? (
-                          <Link
-                            href={`/workspace?documentId=${encodeURIComponent(doc.id)}`}
-                            className="inline-flex items-center gap-1 rounded-md border border-line-subtle bg-surface-page px-2.5 py-1 text-xs font-medium text-brand-primary transition-colors hover:bg-brand-tint"
-                          >
-                            <span>Open in Viewer</span>
-                          </Link>
-                        ) : null}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+                  Retry cleanup
+                </button>
+              ) : null}
+            </div>
           </div>
-        </section>
-
-        {/* Recent Conversations */}
-        <section aria-labelledby="recent-convs-heading" className="space-y-3 lg:col-span-5">
-          <div className="flex items-center justify-between">
-            <h2 id="recent-convs-heading" className="text-sm font-semibold text-ink-primary">
-              Recent conversations
-            </h2>
-            <Link
-              href="/workspace"
-              className="inline-flex items-center gap-1 text-xs font-medium text-brand-primary hover:text-brand-hover"
-            >
-              <span>Workspace</span>
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </Link>
-          </div>
-
-          <div className="overflow-hidden rounded-lg border border-line-subtle bg-surface-page">
-            {recentConversations.length === 0 ? (
-              <div className="p-8 text-center">
-                <MessageSquareText
-                  className="mx-auto h-7 w-7 text-ink-secondary"
-                  aria-hidden="true"
-                />
-                <p className="mt-2 text-sm font-medium text-ink-primary">No conversations yet</p>
-                <p className="mt-1 text-xs text-ink-secondary">
-                  Ask a natural-language question in the Chat Workspace to receive citation-backed
-                  answers.
-                </p>
-                <Link
-                  href="/workspace"
-                  className="mt-4 inline-flex items-center gap-1.5 rounded-md border border-line-subtle bg-surface-page px-3 py-1.5 text-xs font-medium text-ink-primary hover:bg-surface-secondary"
-                >
-                  <span>Start conversation</span>
-                </Link>
-              </div>
-            ) : (
-              <div className="divide-y divide-line-subtle">
-                {recentConversations.map((conv) => (
-                  <Link
-                    key={conv.id}
-                    href={`/workspace?conversationId=${encodeURIComponent(conv.id)}`}
-                    className="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-surface-secondary"
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <p className="truncate text-sm font-medium text-ink-primary">{conv.title}</p>
-                      <p className="text-xs text-ink-secondary tabular-nums">
-                        {conv.selectedDocumentIds.length > 0
-                          ? `${conv.selectedDocumentIds.length} document(s)`
-                          : "All ready docs"}{" "}
-                        · Updated {formatDate(conv.updatedAt)}
-                      </p>
-                    </div>
-                    <ArrowRight
-                      className="h-4 w-4 shrink-0 text-ink-secondary"
-                      aria-hidden="true"
-                    />
-                  </Link>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
+        ) : null}
       </div>
     </div>
   );

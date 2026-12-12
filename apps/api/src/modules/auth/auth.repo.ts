@@ -47,6 +47,17 @@ export class AuthRepository {
     return row ? mapUserRow(row) : null;
   }
 
+  async findUserByEmail(email: string): Promise<AuthUser | null> {
+    const res = await this.pool.query<UserRow>(
+      `SELECT id, email, name, image_url, auth_provider, created_at
+       FROM users
+       WHERE email = $1`,
+      [email.trim().toLowerCase()]
+    );
+    const row = res.rows[0];
+    return row ? mapUserRow(row) : null;
+  }
+
   async upsertClerkUser(profile: ClerkUserProfile): Promise<AuthUser> {
     const normalizedEmail = profile.email.trim().toLowerCase();
     const trimmedName = profile.name.trim() || normalizedEmail.split("@")[0] || "ViralLens User";
