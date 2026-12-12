@@ -11,7 +11,6 @@ import {
   MoreHorizontal,
   PanelLeft,
   PanelLeftClose,
-  Plus,
   Settings,
   Trash2,
   X,
@@ -272,17 +271,10 @@ export function AppShell({
     if (sidebarCollapsed && !isMobile) return null;
     return (
       <div className="mt-5 flex min-h-0 flex-1 flex-col border-t border-line-subtle pt-4">
-        <div className="mb-2 flex items-center justify-between px-2">
+        <div className="mb-2 flex items-center px-2">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-secondary/80">
             Recent
           </span>
-          <Link
-            href="/dashboard"
-            className="inline-flex items-center gap-1 rounded-lg border border-[#E7E4FF] bg-[#F5F3FF] px-2 py-0.5 text-[11px] font-semibold text-[#5B45F5] transition-colors hover:bg-[#ECE9FE]"
-          >
-            <Plus className="h-3 w-3" aria-hidden="true" />
-            <span>Upload</span>
-          </Link>
         </div>
 
         <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">

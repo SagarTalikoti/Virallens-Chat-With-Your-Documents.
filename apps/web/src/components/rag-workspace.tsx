@@ -32,7 +32,6 @@ import {
   MessageSquare,
   Plus,
   ShieldAlert,
-  SlidersHorizontal,
 } from "lucide-react";
 import {
   ApiRequestError,
@@ -117,7 +116,6 @@ export function RagWorkspace({
   const [multiDocIds, setMultiDocIds] = useState<string[]>(() =>
     initialResolvedDocId ? [initialResolvedDocId] : []
   );
-  const [showScopeFilter, setShowScopeFilter] = useState(false);
   const [docMenuOpen, setDocMenuOpen] = useState(false);
   const [historyMenuOpen, setHistoryMenuOpen] = useState(false);
   const docMenuRef = useRef<HTMLDivElement | null>(null);
@@ -724,13 +722,6 @@ export function RagWorkspace({
     }
   }
 
-  function toggleMultiDoc(docId: string) {
-    setScopeMode("multi");
-    setMultiDocIds((prev) =>
-      prev.includes(docId) ? prev.filter((id) => id !== docId) : [...prev, docId]
-    );
-  }
-
   const effectiveTargetPage =
     activeCitation && preview && activeCitation.documentId === preview.documentId
       ? activeCitation.pageNumber
@@ -865,44 +856,51 @@ export function RagWorkspace({
             mobileTab === "viewer" ? "flex" : "hidden lg:flex"
           }`}
         >
-          {/* Slim Single-Row Document Header */}
-          {activeHeaderDoc ? (
-            <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-line-subtle bg-surface-page px-3.5 text-xs">
-              <div className="flex min-w-0 items-center gap-2">
-                <FileText className="h-3.5 w-3.5 shrink-0 text-ink-secondary" aria-hidden="true" />
-                <span className="truncate font-semibold text-ink-primary">
-                  {activeHeaderDoc.title}
-                </span>
-                <span className="shrink-0 rounded bg-surface-secondary px-1.5 py-0.5 text-[10px] font-medium uppercase text-ink-secondary">
-                  {activeHeaderDoc.detectedFormat}
-                </span>
-                <span
-                  data-testid="viewer-version-badge"
-                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                    activeHeaderDoc.isActiveVersion
-                      ? "bg-emerald-50 text-status-success"
-                      : "bg-amber-50 text-status-warning"
-                  }`}
-                >
-                  v{activeHeaderDoc.versionNumber}
-                </span>
-              </div>
+          {/* Aligned 56px Top Document Header */}
+          <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line-subtle bg-surface-page px-4 text-xs">
+            {activeHeaderDoc ? (
+              <>
+                <div className="flex min-w-0 items-center gap-2">
+                  <FileText
+                    className="h-3.5 w-3.5 shrink-0 text-ink-secondary"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate text-[13px] font-semibold text-ink-primary">
+                    {activeHeaderDoc.title}
+                  </span>
+                  <span className="shrink-0 rounded bg-surface-secondary px-1.5 py-0.5 text-[10px] font-medium uppercase text-ink-secondary">
+                    {activeHeaderDoc.detectedFormat}
+                  </span>
+                  <span
+                    data-testid="viewer-version-badge"
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                      activeHeaderDoc.isActiveVersion
+                        ? "bg-emerald-50 text-status-success"
+                        : "bg-amber-50 text-status-warning"
+                    }`}
+                  >
+                    v{activeHeaderDoc.versionNumber}
+                  </span>
+                </div>
 
-              <button
-                type="button"
-                onClick={() => void handleDownloadActivePreview()}
-                disabled={!preview}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line-subtle bg-white px-2.5 py-1 text-[11px] font-medium text-ink-primary transition-colors hover:bg-surface-secondary disabled:opacity-50"
-              >
-                <ArrowDownToLine
-                  className="h-3.5 w-3.5 text-ink-secondary"
-                  strokeWidth={1.8}
-                  aria-hidden="true"
-                />
-                <span>Download</span>
-              </button>
-            </div>
-          ) : null}
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadActivePreview()}
+                  disabled={!preview}
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-line-subtle bg-white px-3 text-xs font-medium text-ink-primary transition-colors hover:bg-surface-secondary disabled:opacity-50"
+                >
+                  <ArrowDownToLine
+                    className="h-3.5 w-3.5 text-ink-secondary"
+                    strokeWidth={1.8}
+                    aria-hidden="true"
+                  />
+                  <span>Download</span>
+                </button>
+              </>
+            ) : (
+              <span className="text-[13px] font-medium text-ink-secondary">Document Preview</span>
+            )}
+          </div>
 
           {/* Viewer Body */}
           <div
@@ -971,9 +969,9 @@ export function RagWorkspace({
             mobileTab === "chat" ? "flex" : "hidden lg:flex"
           }`}
         >
-          {/* Single Clean Chat Control Bar */}
-          <div className="border-b border-line-subtle bg-surface-page px-3.5 py-2 sm:px-4">
-            <div className="flex flex-wrap items-center gap-2">
+          {/* Aligned 56px Top Chat Control Bar */}
+          <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line-subtle bg-surface-page px-4">
+            <div className="flex min-w-0 items-center gap-2">
               {/* Custom Neat Document Dropdown */}
               <div ref={docMenuRef} className="relative">
                 <button
@@ -1096,23 +1094,6 @@ export function RagWorkspace({
                 ) : null}
               </div>
 
-              {readyDocs.length > 1 ? (
-                <button
-                  type="button"
-                  onClick={() => setShowScopeFilter((prev) => !prev)}
-                  data-testid="toggle-scope-filter"
-                  aria-expanded={showScopeFilter}
-                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-colors ${
-                    scopeMode === "multi"
-                      ? "border-[#4312EE]/40 bg-[#F3F1FF] text-[#4312EE]"
-                      : "border-line-subtle bg-white text-ink-secondary hover:bg-surface-secondary hover:text-ink-primary"
-                  }`}
-                >
-                  <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{scopeMode === "multi" ? `${multiDocIds.length}` : "Scope"}</span>
-                </button>
-              ) : null}
-
               {/* Custom Neat History Dropdown */}
               <div ref={historyMenuRef} className="relative">
                 <button
@@ -1210,45 +1191,6 @@ export function RagWorkspace({
             <span className="sr-only" data-testid="qa-scope-indicator">
               {getScopeSummaryLabel()}
             </span>
-
-            {showScopeFilter ? (
-              <div
-                data-testid="multi-doc-scope-picker"
-                className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-line-subtle pt-2 text-xs"
-              >
-                {readyDocs.map((doc) => {
-                  const checked =
-                    scopeMode === "all" ||
-                    (scopeMode === "selected" && selectedDocId === doc.id) ||
-                    (scopeMode === "multi" && multiDocIds.includes(doc.id));
-                  return (
-                    <label
-                      key={doc.id}
-                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 ${
-                        checked
-                          ? "border-brand-primary bg-brand-tint/60 text-brand-primary"
-                          : "border-line-subtle bg-surface-secondary text-ink-secondary"
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={scopeMode === "multi" ? multiDocIds.includes(doc.id) : checked}
-                        onChange={() => toggleMultiDoc(doc.id)}
-                        className="h-3.5 w-3.5 rounded border-line-subtle text-brand-primary"
-                      />
-                      <span className="max-w-[140px] truncate">{doc.title}</span>
-                    </label>
-                  );
-                })}
-                <button
-                  type="button"
-                  onClick={() => setShowScopeFilter(false)}
-                  className="ml-auto text-ink-secondary hover:text-ink-primary"
-                >
-                  Done
-                </button>
-              </div>
-            ) : null}
           </div>
 
           <LenisScrollContainer

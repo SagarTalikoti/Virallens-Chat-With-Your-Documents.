@@ -6,7 +6,19 @@ import type {
   DocumentPreviewResponse,
   SourceLocation,
 } from "@virallens/shared";
-import { ChevronLeft, ChevronRight, Mail, ZoomIn, ZoomOut } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  FileCode2,
+  FileText,
+  Image as ImageIcon,
+  List,
+  Mail,
+  Table2,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
 import { PreparingDocumentGraphic } from "@/components/page-skeletons";
 import { fetchRawDocumentBytes, getAuthToken } from "@/lib/api-client";
 import {
@@ -81,6 +93,33 @@ function useSmoothDocumentZoom(containerRef: React.RefObject<HTMLDivElement | nu
   return { zoom, animateTo };
 }
 
+function useScrollReadProgress(containerRef: React.RefObject<HTMLDivElement | null>): number {
+  const [percent, setPercent] = useState(0);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const update = () => {
+      const scrollable = el.scrollHeight - el.clientHeight;
+      if (scrollable <= 16) {
+        setPercent(100);
+      } else {
+        setPercent(Math.min(100, Math.max(0, Math.round((el.scrollTop / scrollable) * 100))));
+      }
+    };
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    ro?.observe(el);
+    return () => {
+      el.removeEventListener("scroll", update);
+      ro?.disconnect();
+    };
+  }, [containerRef]);
+
+  return percent;
+}
+
 function ZoomToolbar({
   zoom,
   onZoom,
@@ -91,8 +130,8 @@ function ZoomToolbar({
   leftSlot?: ReactNode;
 }) {
   return (
-    <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line-subtle bg-surface-page px-3.5 py-2">
-      <div className="min-w-0 flex-1">{leftSlot}</div>
+    <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-line-subtle bg-surface-page px-3.5">
+      <div className="flex min-w-0 flex-1 items-center gap-2">{leftSlot}</div>
       <div className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-line-subtle bg-surface-secondary/50 p-0.5">
         <button
           type="button"
@@ -158,7 +197,17 @@ function useRawDocumentBytes(documentId: string, versionId: string, enabled: boo
   return { bytes, loading, error };
 }
 
-function AuthenticatedImage({ src, alt, zoom }: { src: string; alt: string; zoom: number }) {
+function AuthenticatedImage({
+  src,
+  alt,
+  zoom,
+  onDimensions,
+}: {
+  src: string;
+  alt: string;
+  zoom: number;
+  onDimensions?: (dims: { width: number; height: number }) => void;
+}) {
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -209,6 +258,12 @@ function AuthenticatedImage({ src, alt, zoom }: { src: string; alt: string; zoom
       <img
         src={objectUrl}
         alt={alt}
+        onLoad={(e) => {
+          onDimensions?.({
+            width: e.currentTarget.naturalWidth,
+            height: e.currentTarget.naturalHeight,
+          });
+        }}
         style={{
           width: `${Math.round(zoom * 100)}%`,
           maxWidth: zoom <= 1 ? "100%" : "none",
@@ -366,7 +421,7 @@ function MarkdownDocumentSheet({ markdown }: { markdown: string }) {
             ? "mt-4 mb-2 text-lg font-semibold text-ink-primary"
             : "mt-3.5 mb-1.5 text-sm font-semibold text-ink-primary";
       nodes.push(
-        <div key={`h-${i}`} className={cls}>
+        <div key={`h-${i}`} data-outline-idx={`md-${i}`} className={cls}>
           {renderInlineMarkdown(heading[2])}
         </div>
       );
@@ -496,6 +551,7 @@ function ContinuousUnitsDocumentSheet({
   targetRef: React.MutableRefObject<HTMLDivElement | HTMLTableRowElement | null>;
 }) {
   let lastHeading: string | null = null;
+  let headingCounter = 0;
 
   return (
     <div className="space-y-2.5 text-sm leading-relaxed text-ink-primary">
@@ -505,6 +561,7 @@ function ContinuousUnitsDocumentSheet({
           unit.sectionTitle &&
           unit.sectionTitle !== "Document" &&
           unit.sectionTitle !== lastHeading;
+        const outlineId = showHeading ? `unit-${headingCounter++}` : undefined;
         if (unit.sectionTitle) {
           lastHeading = unit.sectionTitle;
         }
@@ -523,7 +580,10 @@ function ContinuousUnitsDocumentSheet({
             className={isMatchedUnit ? "rounded bg-brand-tint/45 px-2 py-1" : undefined}
           >
             {showHeading ? (
-              <h3 className="mb-1 mt-4 text-base font-semibold text-ink-primary first:mt-0">
+              <h3
+                data-outline-idx={outlineId}
+                className="mb-1 mt-4 text-base font-semibold text-ink-primary first:mt-0"
+              >
                 {unit.sectionTitle}
               </h3>
             ) : null}
@@ -674,7 +734,11 @@ export function NonPdfViewer({
 }: NonPdfViewerProps) {
   const targetRef = useRef<HTMLDivElement | HTMLTableRowElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const outlineMenuRef = useRef<HTMLDivElement | null>(null);
   const { zoom, animateTo } = useSmoothDocumentZoom(scrollContainerRef);
+  const scrollPercent = useScrollReadProgress(scrollContainerRef);
+  const [imageDims, setImageDims] = useState<{ width: number; height: number } | null>(null);
+  const [outlineMenuOpen, setOutlineMenuOpen] = useState(false);
 
   const fmt = preview.detectedFormat.toLowerCase();
   const needsRawFile =
@@ -747,9 +811,90 @@ export function NonPdfViewer({
     }
   }, [fmt, rawText]);
 
+  const outlineSections = useMemo(() => {
+    const items: Array<{ id: string; title: string }> = [];
+    if (fmt === "docx" && parsedDocx) {
+      parsedDocx.blocks.forEach((b, idx) => {
+        if (b.kind === "heading") {
+          const text = b.runs
+            .map((r) => r.text ?? "")
+            .join("")
+            .trim();
+          if (text) items.push({ id: `docx-${idx}`, title: text });
+        }
+      });
+      return items;
+    }
+    if ((fmt === "markdown" || fmt === "md") && rawText) {
+      const lines = rawText.replace(/^\uFEFF/, "").split(/\r?\n/);
+      let inCode = false;
+      lines.forEach((line, idx) => {
+        const trimmed = line.trim();
+        if (trimmed.startsWith("```")) {
+          inCode = !inCode;
+          return;
+        }
+        if (inCode) return;
+        const m = /^(#{1,6})\s+(.+)$/.exec(trimmed);
+        if (m?.[2]) {
+          items.push({ id: `md-${idx + 1}`, title: m[2].trim() });
+        }
+      });
+      return items;
+    }
+    let lastTitle: string | null = null;
+    let counter = 0;
+    for (const u of preview.units) {
+      if (u.sectionTitle && u.sectionTitle !== "Document" && u.sectionTitle !== lastTitle) {
+        items.push({ id: `unit-${counter++}`, title: u.sectionTitle });
+        lastTitle = u.sectionTitle;
+      }
+    }
+    return items;
+  }, [fmt, parsedDocx, rawText, preview.units]);
+
+  const docStats = useMemo(() => {
+    const sourceText =
+      formattedJson ??
+      rawText ??
+      (parsedDocx
+        ? parsedDocx.blocks
+            .map((b) =>
+              b.kind === "table"
+                ? b.rows.flatMap((r) => r.flatMap((c) => c.runs.map((x) => x.text ?? ""))).join(" ")
+                : b.runs.map((x) => x.text ?? "").join("")
+            )
+            .join("\n")
+        : preview.units.map((u) => u.content).join("\n"));
+    const trimmed = sourceText.trim();
+    if (!trimmed) return { lines: 0, words: 0 };
+    const lines = trimmed.split(/\r?\n/).length;
+    const words = trimmed.split(/\s+/).filter(Boolean).length;
+    return { lines, words };
+  }, [formattedJson, rawText, parsedDocx, preview.units]);
+
+  useEffect(() => {
+    if (!outlineMenuOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (outlineMenuRef.current && !outlineMenuRef.current.contains(e.target as Node)) {
+        setOutlineMenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onOutside);
+    return () => window.removeEventListener("mousedown", onOutside);
+  }, [outlineMenuOpen]);
+
   useEffect(() => {
     targetRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [preview.versionId, targetLocation, highlightExcerpt]);
+
+  const jumpToOutline = (id: string) => {
+    setOutlineMenuOpen(false);
+    const el = scrollContainerRef.current?.querySelector(`[data-outline-idx="${id}"]`);
+    if (el instanceof HTMLElement) {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
 
   if (preview.formatCategory === "spreadsheet") {
     return <SpreadsheetViewer units={preview.units} targetLocation={targetLocation} />;
@@ -774,15 +919,37 @@ export function NonPdfViewer({
   if (preview.formatCategory === "image") {
     const canImgRender = fmt !== "tiff";
     return (
-      <div className="flex h-full flex-col bg-surface-shell">
-        <ZoomToolbar zoom={zoom} onZoom={animateTo} />
+      <div className="flex h-full min-h-0 flex-col bg-surface-shell">
+        <ZoomToolbar
+          zoom={zoom}
+          onZoom={animateTo}
+          leftSlot={
+            <div className="flex items-center gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-line-subtle bg-surface-secondary/70 px-2.5 py-1 font-medium text-ink-primary">
+                <ImageIcon className="h-3.5 w-3.5 text-brand-primary" aria-hidden="true" />
+                <span className="uppercase">{fmt}</span>
+              </span>
+              {imageDims ? (
+                <span className="text-[11px] font-medium text-ink-secondary tabular-nums">
+                  {imageDims.width} × {imageDims.height} px
+                </span>
+              ) : null}
+            </div>
+          }
+        />
         <div
           ref={scrollContainerRef}
           data-lenis-prevent="true"
+          style={{ WebkitOverflowScrolling: "touch" }}
           className="min-h-0 flex-1 overflow-auto overscroll-contain"
         >
           {canImgRender ? (
-            <AuthenticatedImage src={contentUrl} alt={preview.title} zoom={zoom} />
+            <AuthenticatedImage
+              src={contentUrl}
+              alt={preview.title}
+              zoom={zoom}
+              onDimensions={setImageDims}
+            />
           ) : (
             <div className="mx-auto my-6 max-w-[760px] rounded-lg border border-line-subtle bg-white p-8 shadow-sm">
               <ContinuousUnitsDocumentSheet
@@ -804,14 +971,30 @@ export function NonPdfViewer({
     }
     if (rawText) {
       const safeHtml = sanitizeStaticHtml(rawText);
+      const htmlLines = rawText.split(/\r?\n/).length;
       return (
-        <div className="flex h-full min-h-0 flex-col bg-white">
+        <div className="flex h-full min-h-0 flex-col bg-surface-shell">
+          <ZoomToolbar
+            zoom={zoom}
+            onZoom={animateTo}
+            leftSlot={
+              <div className="flex items-center gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-line-subtle bg-surface-secondary/70 px-2.5 py-1 font-medium text-ink-primary">
+                  <FileCode2 className="h-3.5 w-3.5 text-brand-primary" aria-hidden="true" />
+                  <span>HTML Preview</span>
+                </span>
+                <span className="text-[11px] font-medium text-ink-secondary tabular-nums">
+                  {htmlLines} lines
+                </span>
+              </div>
+            }
+          />
           <iframe
             title={`${preview.title} preview`}
             sandbox=""
             referrerPolicy="no-referrer"
             srcDoc={safeHtml}
-            className="h-full w-full flex-1 border-0 bg-white"
+            className="min-h-0 w-full flex-1 border-0 bg-white"
           />
         </div>
       );
@@ -822,7 +1005,63 @@ export function NonPdfViewer({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface-shell">
-      <ZoomToolbar zoom={zoom} onZoom={animateTo} />
+      <ZoomToolbar
+        zoom={zoom}
+        onZoom={animateTo}
+        leftSlot={
+          <div className="flex items-center gap-2 text-xs">
+            {outlineSections.length > 0 ? (
+              <div ref={outlineMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setOutlineMenuOpen((v) => !v)}
+                  className="inline-flex h-7 max-w-[190px] items-center gap-1.5 rounded-lg border border-line-subtle bg-surface-secondary/60 px-2.5 text-[11px] font-semibold text-ink-primary transition-colors hover:bg-surface-secondary"
+                >
+                  <List className="h-3.5 w-3.5 shrink-0 text-brand-primary" aria-hidden="true" />
+                  <span className="truncate">Sections ({outlineSections.length})</span>
+                  <ChevronDown
+                    className={`h-3 w-3 shrink-0 text-ink-secondary transition-transform ${
+                      outlineMenuOpen ? "rotate-180" : ""
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+                {outlineMenuOpen ? (
+                  <div className="absolute left-0 top-9 z-40 max-h-64 w-64 overflow-y-auto rounded-xl border border-line-subtle bg-white p-1.5 shadow-lg">
+                    {outlineSections.map((sec) => (
+                      <button
+                        key={sec.id}
+                        type="button"
+                        onClick={() => jumpToOutline(sec.id)}
+                        className="block w-full truncate rounded-lg px-2.5 py-1.5 text-left text-xs text-ink-primary hover:bg-brand-tint/60 hover:text-brand-primary"
+                      >
+                        {sec.title}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-line-subtle bg-surface-secondary/60 px-2.5 py-1 text-[11px] font-semibold uppercase text-ink-primary">
+                <FileText className="h-3.5 w-3.5 text-brand-primary" aria-hidden="true" />
+                <span>{fmt}</span>
+              </span>
+            )}
+
+            {!isPreparing && docStats.words > 0 ? (
+              <span className="hidden text-[11px] font-medium text-ink-secondary tabular-nums sm:inline">
+                {fmt === "json" || fmt === "xml"
+                  ? `${docStats.lines.toLocaleString()} lines`
+                  : `${docStats.words.toLocaleString()} words`}
+              </span>
+            ) : null}
+
+            <span className="rounded-md bg-brand-tint/70 px-2 py-0.5 text-[11px] font-semibold text-brand-primary tabular-nums">
+              {scrollPercent}%
+            </span>
+          </div>
+        }
+      />
       <div
         ref={scrollContainerRef}
         data-lenis-prevent="true"
@@ -843,8 +1082,11 @@ export function NonPdfViewer({
           </div>
         ) : fmt === "docx" && parsedDocx && parsedDocx.blocks.length > 0 ? (
           <div
-            style={{ width: Math.round(760 * zoom) }}
-            className="mx-auto rounded-lg border border-line-subtle bg-white px-8 py-10 shadow-[0_3px_14px_rgba(15,23,42,0.07)] sm:px-12"
+            style={{
+              maxWidth: Math.round(760 * zoom),
+              width: zoom > 1 ? Math.round(760 * zoom) : "100%",
+            }}
+            className="mx-auto rounded-lg border border-line-subtle bg-white px-5 py-7 shadow-[0_3px_14px_rgba(15,23,42,0.07)] sm:px-12 sm:py-10"
           >
             <div
               style={{ fontSize: `${Math.round(14 * zoom)}px` }}
@@ -867,7 +1109,11 @@ export function NonPdfViewer({
                         ? "text-[1.2em] font-semibold mt-3.5 mb-1.5"
                         : "text-[1.05em] font-semibold mt-2.5 mb-1";
                   return (
-                    <div key={bIdx} className={`${sizeClass} ${alignClass} leading-snug`}>
+                    <div
+                      key={bIdx}
+                      data-outline-idx={`docx-${bIdx}`}
+                      className={`${sizeClass} ${alignClass} leading-snug`}
+                    >
                       {renderDocxRuns(block.runs)}
                     </div>
                   );
@@ -923,8 +1169,12 @@ export function NonPdfViewer({
           </div>
         ) : (fmt === "markdown" || fmt === "md") && rawText ? (
           <div
-            style={{ width: Math.round(760 * zoom), zoom }}
-            className="mx-auto rounded-lg border border-line-subtle bg-white px-8 py-9 shadow-[0_3px_14px_rgba(15,23,42,0.07)] sm:px-11"
+            style={{
+              maxWidth: Math.round(760 * zoom),
+              width: zoom > 1 ? Math.round(760 * zoom) : "100%",
+              zoom,
+            }}
+            className="mx-auto rounded-lg border border-line-subtle bg-white px-5 py-7 shadow-[0_3px_14px_rgba(15,23,42,0.07)] sm:px-11 sm:py-9"
           >
             <MarkdownDocumentSheet markdown={rawText} />
           </div>
@@ -1018,6 +1268,7 @@ function SpreadsheetViewer({
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const { zoom, animateTo } = useSmoothDocumentZoom(scrollRef);
+  const scrollPercent = useScrollReadProgress(scrollRef);
 
   const sheetNames = useMemo(() => {
     const names = new Set<string>();
@@ -1066,19 +1317,19 @@ function SpreadsheetViewer({
   }, [sheetUnits]);
 
   return (
-    <div className="flex h-full flex-col bg-surface-shell">
+    <div className="flex h-full min-h-0 flex-col bg-surface-shell">
       <ZoomToolbar
         zoom={zoom}
         onZoom={animateTo}
         leftSlot={
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex items-center gap-2 overflow-x-auto">
             {sheetNames.map((name) => (
               <button
                 key={name}
                 type="button"
                 onClick={() => setActiveSheet(name)}
                 data-testid={`sheet-tab-${name}`}
-                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
+                className={`shrink-0 rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
                   activeSheet === name
                     ? "bg-brand-primary text-white"
                     : "border border-line-subtle bg-surface-secondary text-ink-secondary hover:text-ink-primary"
@@ -1087,6 +1338,15 @@ function SpreadsheetViewer({
                 {name}
               </button>
             ))}
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-line-subtle bg-surface-secondary/60 px-2 py-0.5 text-[11px] font-medium text-ink-secondary tabular-nums">
+              <Table2 className="h-3 w-3 text-brand-primary" aria-hidden="true" />
+              <span>
+                {mergedSheet.rows.length} rows × {mergedSheet.headers.length} cols
+              </span>
+            </span>
+            <span className="shrink-0 rounded-md bg-brand-tint/70 px-2 py-0.5 text-[11px] font-semibold text-brand-primary tabular-nums">
+              {scrollPercent}%
+            </span>
           </div>
         }
       />
@@ -1094,7 +1354,8 @@ function SpreadsheetViewer({
       <div
         ref={scrollRef}
         data-lenis-prevent="true"
-        className="min-h-0 flex-1 overflow-auto overscroll-contain p-4"
+        style={{ WebkitOverflowScrolling: "touch" }}
+        className="min-h-0 flex-1 overflow-auto overscroll-contain p-3 sm:p-4"
       >
         {mergedSheet.headers.length > 0 ? (
           <div
@@ -1141,13 +1402,13 @@ function SpreadsheetViewer({
                           : "border-b border-line-subtle bg-white hover:bg-[#FAFBFD]"
                       }
                     >
-                      <td className="border-r border-line-subtle bg-[#FAFBFD] px-2.5 py-1.5 font-medium text-ink-secondary">
+                      <td className="border-r border-line-subtle bg-[#FAFBFD] px-2.5 py-2 align-top font-medium text-ink-secondary">
                         {entry.rowNumber}
                       </td>
                       {entry.cells.map((cell, cIdx) => (
                         <td
                           key={cIdx}
-                          className="border-r border-line-subtle px-3 py-1.5 text-ink-primary"
+                          className="max-w-[260px] break-words border-r border-line-subtle px-3 py-2 align-top text-ink-primary"
                         >
                           {cell}
                         </td>
@@ -1209,7 +1470,7 @@ function PresentationViewer({
   const current = slides[currentIdx];
 
   return (
-    <div className="flex h-full flex-col bg-surface-shell">
+    <div className="flex h-full min-h-0 flex-col bg-surface-shell">
       <ZoomToolbar
         zoom={zoom}
         onZoom={animateTo}
@@ -1318,15 +1579,18 @@ function CodeViewer({
   }
 
   return (
-    <div className="flex h-full flex-col bg-surface-page">
+    <div className="flex h-full min-h-0 flex-col bg-surface-page">
       <ZoomToolbar
         zoom={zoom}
         onZoom={animateTo}
         leftSlot={
-          <div className="flex items-center gap-3 text-xs">
+          <div className="flex items-center gap-2.5 text-xs">
             <span className="truncate font-mono font-medium text-ink-primary">{filename}</span>
+            <span className="shrink-0 rounded-md bg-surface-secondary px-2 py-0.5 text-[11px] font-medium text-ink-secondary tabular-nums">
+              {lines.length} lines
+            </span>
             {targetStart && targetEnd ? (
-              <span className="font-medium text-brand-primary tabular-nums">
+              <span className="shrink-0 font-medium text-brand-primary tabular-nums">
                 Lines {targetStart}–{targetEnd}
               </span>
             ) : null}
@@ -1336,7 +1600,7 @@ function CodeViewer({
       <div
         ref={scrollRef}
         data-lenis-prevent="true"
-        style={{ zoom }}
+        style={{ zoom, WebkitOverflowScrolling: "touch" }}
         className="min-h-0 flex-1 overflow-auto overscroll-contain py-2 font-mono text-xs"
       >
         {lines.map((entry) => {
