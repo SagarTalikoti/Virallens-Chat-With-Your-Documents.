@@ -125,7 +125,10 @@ export function NonPdfViewer({
   if (preview.formatCategory === "image") {
     const canImgRender = preview.detectedFormat !== "tiff";
     return (
-      <div className="space-y-4 overflow-auto p-4">
+      <div
+        data-lenis-prevent="true"
+        className="h-full space-y-4 overflow-auto overscroll-contain p-4"
+      >
         <div className="rounded-md border border-line-subtle bg-surface-page p-3">
           {canImgRender ? (
             <AuthenticatedImage src={contentUrl} alt={preview.title} />
@@ -186,7 +189,10 @@ export function NonPdfViewer({
     preview.formatCategory === "email";
 
   return (
-    <div className="space-y-3 overflow-auto p-4">
+    <div
+      data-lenis-prevent="true"
+      className="h-full space-y-3 overflow-auto overscroll-contain p-4"
+    >
       {isUntrustedMarkup ? (
         <div className="flex items-center gap-2 rounded-md border border-line-subtle bg-surface-page px-3 py-2 text-xs text-ink-secondary">
           <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-brand-primary" aria-hidden="true" />
@@ -383,7 +389,10 @@ function SpreadsheetViewer({
         ))}
       </div>
 
-      <div className="flex-1 overflow-auto p-4">
+      <div
+        data-lenis-prevent="true"
+        className="min-h-0 flex-1 overflow-auto overscroll-contain p-4"
+      >
         {sheetUnits.map((u) => {
           const table = u.tables[0];
           const baseRowStart =
@@ -531,7 +540,10 @@ function PresentationViewer({
         </div>
       </div>
 
-      <div className="flex-1 overflow-auto p-6">
+      <div
+        data-lenis-prevent="true"
+        className="min-h-0 flex-1 overflow-auto overscroll-contain p-6"
+      >
         {current ? (
           <div className="mx-auto max-w-2xl rounded-lg border border-line-subtle bg-surface-page p-6 shadow-sm">
             <div className="border-b border-line-subtle pb-3">
@@ -606,7 +618,10 @@ function CodeViewer({
           </span>
         ) : null}
       </div>
-      <div className="flex-1 overflow-auto font-mono text-xs">
+      <div
+        data-lenis-prevent="true"
+        className="min-h-0 flex-1 overflow-auto overscroll-contain font-mono text-xs"
+      >
         {lines.map((entry) => {
           const isTarget =
             targetStart !== null &&

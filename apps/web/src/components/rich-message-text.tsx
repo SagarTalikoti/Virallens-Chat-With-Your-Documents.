@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { CitationReference } from "@virallens/shared";
 
 /**
@@ -68,11 +68,14 @@ function renderInlineRichSegments(line: string, keyPrefix: string) {
 
 function useLiquidStreamText(
   fullText: string,
-  shouldStream: boolean
+  shouldStream: boolean,
+  onStreamProgress?: () => void
 ): { visibleText: string; streaming: boolean } {
   const [revealedChars, setRevealedChars] = useState<number>(() =>
     shouldStream ? 0 : fullText.length
   );
+  const progressCbRef = useRef(onStreamProgress);
+  progressCbRef.current = onStreamProgress;
 
   useEffect(() => {
     if (!shouldStream) {
@@ -85,6 +88,7 @@ function useLiquidStreamText(
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     if (reducedMotion || fullText.length <= 24) {
       setRevealedChars(fullText.length);
+      window.requestAnimationFrame(() => progressCbRef.current?.());
       return;
     }
 
@@ -121,6 +125,12 @@ function useLiquidStreamText(
     [fullText, revealedChars]
   );
 
+  // Follow after React commits the updated text height to the DOM
+  useEffect(() => {
+    if (!shouldStream) return;
+    progressCbRef.current?.();
+  }, [visibleText, shouldStream]);
+
   return { visibleText, streaming: shouldStream && revealedChars < fullText.length };
 }
 
@@ -133,14 +143,16 @@ export function RichMessageContent({
   citations: _citations,
   onSelectCitation: _onSelectCitation,
   animate = false,
+  onStreamProgress,
 }: {
   text: string;
   citations?: readonly CitationReference[];
   onSelectCitation?: (cite: CitationReference) => void;
   animate?: boolean;
+  onStreamProgress?: () => void;
 }) {
   const cleanText = useMemo(() => sanitizeCleanAnswerText(text), [text]);
-  const { visibleText, streaming } = useLiquidStreamText(cleanText, animate);
+  const { visibleText, streaming } = useLiquidStreamText(cleanText, animate, onStreamProgress);
 
   const lines = visibleText.split(/\r?\n/);
   const blocks: Array<

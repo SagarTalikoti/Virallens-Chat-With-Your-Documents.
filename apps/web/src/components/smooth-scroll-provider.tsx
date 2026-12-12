@@ -21,6 +21,13 @@ export function SmoothScrollProvider({ children }: { children: ReactNode }) {
       easing: (t) => 1 - Math.pow(1 - t, 3),
       smoothWheel: true,
       wheelMultiplier: 0.95,
+      prevent: (node) =>
+        Boolean(
+          node instanceof Element &&
+          node.closest(
+            "[data-lenis-prevent], .overflow-auto, .overflow-y-auto, .overflow-x-auto, [role='dialog']"
+          )
+        ),
     });
 
     let rafId = 0;

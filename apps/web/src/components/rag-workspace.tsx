@@ -27,10 +27,8 @@ import {
   Filter,
   Loader2,
   MessageSquare,
-  Mic,
   Plus,
   ShieldAlert,
-  Square,
 } from "lucide-react";
 import {
   ApiRequestError,
@@ -50,48 +48,6 @@ import { RichMessageContent } from "./rich-message-text";
 import { LenisScrollContainer } from "./smooth-scroll-provider";
 import { NonPdfViewer } from "./viewers/non-pdf-viewer";
 import { PdfViewer } from "./viewers/pdf-viewer";
-
-interface SpeechRecognitionAlternativeLike {
-  transcript: string;
-}
-
-interface SpeechRecognitionResultLike {
-  isFinal: boolean;
-  length: number;
-  0?: SpeechRecognitionAlternativeLike;
-}
-
-interface SpeechRecognitionEventLike {
-  resultIndex: number;
-  results: ArrayLike<SpeechRecognitionResultLike>;
-}
-
-interface SpeechRecognitionErrorEventLike {
-  error: string;
-}
-
-interface SpeechRecognitionInstance {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
-  onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
-  onend: (() => void) | null;
-  start(): void;
-  stop(): void;
-  abort(): void;
-}
-
-type SpeechRecognitionConstructor = new () => SpeechRecognitionInstance;
-
-function getSpeechRecognitionCtor(): SpeechRecognitionConstructor | null {
-  if (typeof window === "undefined") return null;
-  const win = window as unknown as {
-    SpeechRecognition?: SpeechRecognitionConstructor;
-    webkitSpeechRecognition?: SpeechRecognitionConstructor;
-  };
-  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
-}
 
 export interface RagWorkspaceProps {
   initialDocuments: DocumentListItem[];
@@ -183,27 +139,11 @@ export function RagWorkspace({
   const [asking, setAsking] = useState<boolean>(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [justArrivedMessageId, setJustArrivedMessageId] = useState<string | null>(null);
-  const [speechSupported, setSpeechSupported] = useState<boolean>(false);
-  const [isListening, setIsListening] = useState<boolean>(false);
-  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
-  const voiceBaseTextRef = useRef<string>("");
+  const autoFollowRef = useRef<boolean>(true);
 
   const [mobileTab, setMobileTab] = useState<"chat" | "viewer">("chat");
-
-  useEffect(() => {
-    setSpeechSupported(getSpeechRecognitionCtor() !== null);
-    return () => {
-      try {
-        recognitionRef.current?.abort();
-      } catch {
-        // Ignore cleanup errors on unmount
-      }
-      recognitionRef.current = null;
-    };
-  }, []);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -212,94 +152,34 @@ export function RagWorkspace({
     el.style.height = `${Math.min(156, Math.max(44, el.scrollHeight))}px`;
   }, [question]);
 
-  const stopVoiceInput = useCallback(() => {
-    const active = recognitionRef.current;
-    recognitionRef.current = null;
-    if (active) {
-      try {
-        active.stop();
-      } catch {
-        // Ignore stop errors if already ended
-      }
-    }
-    setIsListening(false);
+  useEffect(() => {
+    const el = chatScrollRef.current;
+    if (!el) return;
+    const handleScroll = () => {
+      const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+      autoFollowRef.current = distanceFromBottom < 110;
+    };
+    el.addEventListener("scroll", handleScroll, { passive: true });
+    return () => el.removeEventListener("scroll", handleScroll);
   }, []);
-
-  const toggleVoiceInput = useCallback(() => {
-    if (isListening) {
-      stopVoiceInput();
-      return;
-    }
-
-    const SpeechCtor = getSpeechRecognitionCtor();
-    if (!SpeechCtor) {
-      setVoiceNotice("Voice input is not supported in this browser.");
-      return;
-    }
-
-    setVoiceNotice(null);
-    voiceBaseTextRef.current = question.trimEnd();
-
-    try {
-      const recognition = new SpeechCtor();
-      recognition.continuous = true;
-      recognition.interimResults = true;
-      recognition.lang =
-        typeof navigator !== "undefined" && navigator.language ? navigator.language : "en-US";
-
-      let finalBuffer = "";
-      recognition.onresult = (event) => {
-        let interim = "";
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          const item = event.results[i];
-          const text = item?.[0]?.transcript ?? "";
-          if (!text) continue;
-          if (item?.isFinal) {
-            finalBuffer = `${finalBuffer} ${text.trim()}`.trim();
-          } else {
-            interim = `${interim} ${text.trim()}`.trim();
-          }
-        }
-        const combinedVoice = [finalBuffer, interim].filter(Boolean).join(" ").trim();
-        const base = voiceBaseTextRef.current;
-        setQuestion(base && combinedVoice ? `${base} ${combinedVoice}` : combinedVoice || base);
-      };
-
-      recognition.onerror = (event) => {
-        if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-          setVoiceNotice("Microphone permission denied.");
-        } else if (event.error === "audio-capture") {
-          setVoiceNotice("No microphone detected.");
-        } else if (event.error !== "aborted" && event.error !== "no-speech") {
-          setVoiceNotice("Voice capture stopped unexpectedly.");
-        }
-        recognitionRef.current = null;
-        setIsListening(false);
-      };
-
-      recognition.onend = () => {
-        recognitionRef.current = null;
-        setIsListening(false);
-      };
-
-      recognitionRef.current = recognition;
-      setIsListening(true);
-      recognition.start();
-    } catch {
-      recognitionRef.current = null;
-      setIsListening(false);
-      setVoiceNotice("Unable to start voice capture right now.");
-    }
-  }, [isListening, question, stopVoiceInput]);
 
   const scrollChatToBottom = useCallback(() => {
     if (typeof window === "undefined") return;
+    autoFollowRef.current = true;
     window.requestAnimationFrame(() => {
       const el = chatScrollRef.current;
       if (el) {
         el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
       }
     });
+  }, []);
+
+  const followGeneratingAnswer = useCallback(() => {
+    if (!autoFollowRef.current) return;
+    const el = chatScrollRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
   }, []);
 
   // Load selected document preview on initial render or document switch
@@ -368,7 +248,6 @@ export function RagWorkspace({
   }
 
   function handleNewConversation() {
-    stopVoiceInput();
     setActiveConversationId(null);
     setMessages([]);
     setChatError(null);
@@ -489,9 +368,6 @@ export function RagWorkspace({
   async function submitQuestion(overrideQuestion?: string) {
     const trimmed = (overrideQuestion ?? question).trim();
     if (trimmed.length < 2 || asking) return;
-
-    stopVoiceInput();
-    setVoiceNotice(null);
 
     // Immediately clear composer and show optimistic user bubble for snappy responsiveness
     if (!overrideQuestion) {
@@ -692,11 +568,11 @@ export function RagWorkspace({
       </div>
 
       {/* Two-Column Split Workspace (Left: Document Viewer, Right: Conversation) */}
-      <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 lg:grid-cols-12">
+      <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 lg:grid-cols-12 lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden">
         {/* LEFT PANEL: Document Viewer */}
         <section
           aria-label="Document evidence viewer"
-          className={`flex min-h-0 min-w-0 flex-col border-line-subtle lg:col-span-6 lg:border-r ${
+          className={`flex h-full min-h-0 min-w-0 flex-col border-line-subtle lg:col-span-6 lg:border-r ${
             mobileTab === "viewer" ? "flex" : "hidden lg:flex"
           }`}
         >
@@ -733,7 +609,10 @@ export function RagWorkspace({
           ) : null}
 
           {/* Viewer Body */}
-          <div className="min-h-0 flex-1 overflow-hidden bg-surface-secondary">
+          <div
+            data-lenis-prevent="true"
+            className="min-h-0 flex-1 overflow-hidden bg-surface-secondary"
+          >
             {previewLoading || citationLoading ? (
               <div className="flex h-full items-center justify-center gap-2 text-xs text-ink-secondary">
                 <Loader2 className="h-4 w-4 animate-spin text-brand-primary" aria-hidden="true" />
@@ -780,7 +659,7 @@ export function RagWorkspace({
         {/* RIGHT PANEL: Chat Conversation */}
         <section
           aria-label="Document conversation"
-          className={`flex min-h-0 min-w-0 flex-col bg-surface-page lg:col-span-6 ${
+          className={`flex h-full min-h-0 min-w-0 flex-col bg-surface-page lg:col-span-6 ${
             mobileTab === "chat" ? "flex" : "hidden lg:flex"
           }`}
         >
@@ -985,6 +864,9 @@ export function RagWorkspace({
                             citations={msg.citations}
                             onSelectCitation={(c) => void handleCitationClick(c)}
                             animate={msg.id === justArrivedMessageId}
+                            onStreamProgress={
+                              msg.id === justArrivedMessageId ? followGeneratingAnswer : undefined
+                            }
                           />
                         )}
 
@@ -1022,10 +904,10 @@ export function RagWorkspace({
                 <div
                   aria-live="polite"
                   data-testid="rag-thinking-indicator"
-                  className="inline-flex items-center gap-2.5 rounded-2xl border border-[#E4E8F4] vl-liquid-surface vl-liquid-shimmer px-3.5 py-2 text-xs text-ink-secondary shadow-2xs animate-vl-liquid-in"
+                  className="flex items-center gap-2 py-1 text-xs text-ink-secondary animate-vl-fade-up"
                 >
-                  <AssistantAvatar size={22} />
-                  <ViralLensWordmark className="text-[12.5px]" />
+                  <AssistantAvatar size={24} />
+                  <ViralLensWordmark className="text-[13px]" />
                   <ThinkingDotsLottie />
                 </div>
               ) : null}
@@ -1053,70 +935,26 @@ export function RagWorkspace({
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder={
-                  isListening
-                    ? "Listening... speak your question"
-                    : "Ask anything about your document..."
-                }
+                placeholder="Ask anything about your document..."
                 className="min-h-[44px] max-h-[156px] w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-ink-primary placeholder:text-ink-secondary/75 focus:outline-none"
               />
               <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#ECEFF6] pt-2.5">
-                <div className="flex min-w-0 items-center gap-2">
-                  {isListening ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-medium text-rose-600 ring-1 ring-rose-200">
-                      <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-ping" />
-                      <span>Listening... click mic to stop</span>
-                    </span>
-                  ) : voiceNotice ? (
-                    <span className="truncate text-[11px] text-ink-secondary">{voiceNotice}</span>
+                <span className="truncate text-[11px] text-ink-secondary/80">
+                  Enter to send · Shift+Enter for new line
+                </span>
+
+                <button
+                  type="submit"
+                  disabled={asking || question.trim().length < 2}
+                  aria-label="Send question"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-vl-gradient text-white shadow-[0_4px_14px_rgba(67,18,238,0.28)] transition-all hover:scale-105 disabled:opacity-35 disabled:hover:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4312EE] focus-visible:ring-offset-1"
+                >
+                  {asking ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                   ) : (
-                    <span className="truncate text-[11px] text-ink-secondary/80">
-                      Enter to send · Shift+Enter for new line
-                    </span>
+                    <ArrowUp className="h-4 w-4" aria-hidden="true" />
                   )}
-                </div>
-
-                <div className="flex shrink-0 items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={toggleVoiceInput}
-                    disabled={!speechSupported || asking}
-                    data-testid="voice-mic-btn"
-                    title={
-                      !speechSupported
-                        ? "Voice input not supported in this browser"
-                        : isListening
-                          ? "Stop voice input"
-                          : "Voice to text"
-                    }
-                    aria-label={isListening ? "Stop voice input" : "Start voice to text"}
-                    aria-pressed={isListening}
-                    className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4312EE] ${
-                      isListening
-                        ? "bg-rose-500 text-white shadow-[0_0_0_4px_rgba(244,63,94,0.18)] hover:bg-rose-600"
-                        : "border border-[#E2E6F2] bg-white text-ink-secondary hover:border-[#4312EE]/40 hover:text-[#4312EE] disabled:cursor-not-allowed disabled:opacity-40"
-                    }`}
-                  >
-                    {isListening ? (
-                      <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                    ) : (
-                      <Mic className="h-4 w-4" aria-hidden="true" />
-                    )}
-                  </button>
-
-                  <button
-                    type="submit"
-                    disabled={asking || question.trim().length < 2}
-                    aria-label="Send question"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-vl-gradient text-white shadow-[0_4px_14px_rgba(67,18,238,0.28)] transition-all hover:scale-105 disabled:opacity-35 disabled:hover:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4312EE] focus-visible:ring-offset-1"
-                  >
-                    {asking ? (
-                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <ArrowUp className="h-4 w-4" aria-hidden="true" />
-                    )}
-                  </button>
-                </div>
+                </button>
               </div>
             </div>
           </form>

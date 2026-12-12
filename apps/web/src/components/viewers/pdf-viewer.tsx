@@ -189,6 +189,8 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
 
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [pageNumber, setPageNumber] = useState<number>(Math.max(1, targetPage));
+  const pageNumberRef = useRef<number>(pageNumber);
+  pageNumberRef.current = pageNumber;
   const [numPages, setNumPages] = useState<number>(1);
   const [viewMode, setViewMode] = useState<PdfViewMode>("vertical");
   const [showPageRail, setShowPageRail] = useState<boolean>(false);
@@ -345,7 +347,7 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
             ratios.set(pNum, entry.isIntersecting ? entry.intersectionRatio : 0);
           }
         }
-        let bestPage = pageNumber;
+        let bestPage = pageNumberRef.current;
         let bestRatio = 0;
         for (const [pNum, ratio] of ratios.entries()) {
           if (ratio > bestRatio) {
@@ -353,7 +355,7 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
             bestPage = pNum;
           }
         }
-        if (bestRatio > 0.15 && bestPage !== pageNumber) {
+        if (bestRatio > 0.15 && bestPage !== pageNumberRef.current) {
           setPageNumber(bestPage);
         }
       },
@@ -368,7 +370,7 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
     }
 
     return () => observer.disconnect();
-  }, [viewMode, pdfDoc, numPages, renderedPages.size, pageNumber]);
+  }, [viewMode, pdfDoc, numPages, renderedPages.size]);
 
   const currentPageUnit =
     units.find(
@@ -532,7 +534,8 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
         {showPageRail && numPages > 1 ? (
           <nav
             aria-label="PDF pages"
-            className="w-20 shrink-0 space-y-1.5 overflow-y-auto border-r border-line-subtle bg-surface-page p-2"
+            data-lenis-prevent="true"
+            className="w-20 shrink-0 space-y-1.5 overflow-y-auto overscroll-contain border-r border-line-subtle bg-surface-page p-2"
           >
             {pageIndices.map((p) => (
               <button
@@ -551,7 +554,11 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
           </nav>
         ) : null}
 
-        <div ref={scrollContainerRef} className="min-h-0 flex-1 overflow-auto p-4">
+        <div
+          ref={scrollContainerRef}
+          data-lenis-prevent="true"
+          className="min-h-0 flex-1 overflow-auto overscroll-contain p-4"
+        >
           {pdfError ? (
             <div className="mx-auto my-8 max-w-md rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-status-error">
               <p className="font-medium">Unable to render PDF binary preview</p>
