@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DocumentExtractedUnit } from "@virallens/shared";
 import type { PDFDocumentProxy } from "pdfjs-dist";
-import { AlertTriangle, ChevronLeft, ChevronRight, PanelLeft, ZoomIn, ZoomOut } from "lucide-react";
+import { ChevronLeft, ChevronRight, PanelLeft, ZoomIn, ZoomOut } from "lucide-react";
 import type * as PdfJsModule from "pdfjs-dist";
 import { getAuthToken, fetchPdfBinaryCached } from "@/lib/api-client";
 import { DocumentViewerSkeleton } from "@/components/page-skeletons";
@@ -178,7 +178,6 @@ function PdfPageCanvas({
   eager,
   registerPageElement,
   onPageRendered,
-  onTextLayerStatus,
 }: {
   pdfDoc: PDFDocumentProxy;
   pageNumber: number;
@@ -190,7 +189,6 @@ function PdfPageCanvas({
   eager: boolean;
   registerPageElement: (pageNum: number, el: HTMLDivElement | null) => void;
   onPageRendered: (pageNum: number) => void;
-  onTextLayerStatus: (pageNum: number, hasText: boolean) => void;
 }) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -296,18 +294,6 @@ function PdfPageCanvas({
 
         paintedScaleRef.current = committedScale;
         setHasPaintedOnce(true);
-
-        const textContent = await page.getTextContent();
-        if (cancelled) return;
-        const hasText = textContent.items.some(
-          (item) =>
-            typeof item === "object" &&
-            item !== null &&
-            "str" in item &&
-            typeof (item as { str?: unknown }).str === "string" &&
-            (item as { str: string }).str.trim().length > 0
-        );
-        onTextLayerStatus(pageNumber, hasText);
         onPageRendered(pageNumber);
       } catch (err) {
         if (cancelled) return;
@@ -324,15 +310,7 @@ function PdfPageCanvas({
       cancelled = true;
       if (cancelRender) cancelRender();
     };
-  }, [
-    shouldRender,
-    pdfDoc,
-    pageNumber,
-    committedScale,
-    hasPaintedOnce,
-    onPageRendered,
-    onTextLayerStatus,
-  ]);
+  }, [shouldRender, pdfDoc, pageNumber, committedScale, hasPaintedOnce, onPageRendered]);
 
   const displayWidth = Math.max(120, Math.round(pageDims.width * visualScale));
   const displayHeight = Math.max(160, Math.round(pageDims.height * visualScale));
@@ -425,7 +403,6 @@ export function PdfViewer({
 
   const [loadingDoc, setLoadingDoc] = useState<boolean>(true);
   const [renderedPages, setRenderedPages] = useState<Set<number>>(() => new Set());
-  const [textLayerByPage, setTextLayerByPage] = useState<Record<number, boolean>>({});
   const [pdfError, setPdfError] = useState<string | null>(null);
 
   const visualScale = fitMode === "auto" ? autoFitScale : manualZoom;
@@ -567,12 +544,6 @@ export function PdfViewer({
     });
   }, []);
 
-  const handleTextLayerStatus = useCallback((pageNum: number, hasText: boolean) => {
-    setTextLayerByPage((prev) =>
-      prev[pageNum] === hasText ? prev : { ...prev, [pageNum]: hasText }
-    );
-  }, []);
-
   const navigateToPage = useCallback(
     (nextPage: number, smooth = true) => {
       const clamped = Math.min(Math.max(1, nextPage), Math.max(1, numPages));
@@ -671,7 +642,6 @@ export function PdfViewer({
       setLoadingDoc(true);
       setPdfError(null);
       setRenderedPages(new Set());
-      setTextLayerByPage({});
       setFitMode("auto");
 
       try {
@@ -778,7 +748,6 @@ export function PdfViewer({
       (u) => u.sourceLocation.kind === "ocr_image" && u.sourceLocation.pageNumber === pageNumber
     );
 
-  const currentPageHasNoText = textLayerByPage[pageNumber] === false;
   const pageIndices = Array.from({ length: numPages }, (_, i) => i + 1);
   const isCurrentPageReady = !loadingDoc && renderedPages.has(pageNumber);
   const defaultAspect = basePageSize.height / Math.max(1, basePageSize.width);
@@ -872,13 +841,6 @@ export function PdfViewer({
         </div>
       </div>
 
-      {currentPageHasNoText ? (
-        <div className="flex items-center gap-2 border-b border-line-subtle bg-amber-50 px-3 py-1.5 text-xs text-status-warning">
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>Scanned PDF page (no embedded text coordinates). Displaying rendered page.</span>
-        </div>
-      ) : null}
-
       {/* Main Content Area: Every-Page Thumbnail Strip + Smooth Zoomable Pages */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {showPageRail && !loadingDoc && pdfDoc ? (
@@ -943,7 +905,6 @@ export function PdfViewer({
                   eager={Math.abs(p - pageNumber) <= 1}
                   registerPageElement={registerPageElement}
                   onPageRendered={handlePageRendered}
-                  onTextLayerStatus={handleTextLayerStatus}
                 />
               ))}
             </div>

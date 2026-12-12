@@ -8,7 +8,7 @@ import { getPublicApiUrl } from "@/lib/env";
 const MAX_AUTO_POLLS = 24;
 const POLL_INTERVAL_MS = 3_000;
 
-export function BackendWakeNotice({ detail }: { detail?: string }) {
+export function BackendWakeNotice({ detail: _detail }: { detail?: string }) {
   const router = useRouter();
   const [attempts, setAttempts] = useState(0);
   const [timedOut, setTimedOut] = useState(false);
@@ -82,20 +82,17 @@ export function BackendWakeNotice({ detail }: { detail?: string }) {
             <Loader2 className="h-5 w-5 animate-spin text-brand-primary" aria-hidden="true" />
           )}
           <h1 className="text-base font-semibold text-ink-primary">
-            {timedOut
-              ? "Backend service is taking longer than expected"
-              : "Waking document service"}
+            {timedOut ? "Taking longer than expected" : "Starting your workspace"}
           </h1>
         </div>
         <p className="mt-2 text-sm text-ink-secondary">
           {timedOut
-            ? (detail ??
-              "The ViralLens API did not respond in time. Click Retry now to reconnect once the instance finishes booting.")
-            : "The ViralLens API instance is resuming from free-tier idle sleep (typically 30–60 seconds). This page will load automatically once ready."}
+            ? "We could not connect right now. Click Retry now to try again."
+            : "Please wait a moment while your workspace finishes starting up."}
         </p>
         {!timedOut && attempts > 0 && (
           <p className="mt-2 text-xs text-ink-secondary" aria-live="polite">
-            Checking API readiness (attempt {attempts}/{MAX_AUTO_POLLS})...
+            Connecting...
           </p>
         )}
         <button

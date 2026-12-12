@@ -10,7 +10,7 @@ import { AlertTriangle, LogOut, RotateCcw } from "lucide-react";
  * but the Express backend rejects the JWT (e.g., mismatched Dev vs Prod Clerk keys
  * or disallowed origin). Prevents an infinite /dashboard <-> /sign-in redirect loop.
  */
-export function BackendAuthNotice({ detail }: { detail?: string }) {
+export function BackendAuthNotice({ detail: _detail }: { detail?: string }) {
   const router = useRouter();
   const clerk = useClerk();
   const [signingOut, setSigningOut] = useState(false);
@@ -34,12 +34,11 @@ export function BackendAuthNotice({ detail }: { detail?: string }) {
         <div className="flex items-center gap-2.5 text-status-error">
           <AlertTriangle className="h-5 w-5 shrink-0" aria-hidden="true" />
           <h1 className="text-base font-semibold text-ink-primary">
-            Unable to verify backend session
+            Unable to verify your session
           </h1>
         </div>
         <p className="mt-2 text-sm text-ink-secondary">
-          {detail ??
-            "Your session is active, but the backend service could not verify the session token. Please retry or sign out and sign in again."}
+          Your session could not be confirmed right now. Please retry or sign out and sign in again.
         </p>
         <div className="mt-4 flex flex-wrap items-center gap-2.5">
           <button

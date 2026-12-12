@@ -1,6 +1,6 @@
 "use client";
 
-import type { AuthUser, DeletionJobSummary, DocumentListItem } from "@virallens/shared";
+import type { AuthUser, DocumentListItem } from "@virallens/shared";
 import { PROCESSING_STAGE_LABELS, type ProcessingStage } from "@virallens/shared";
 import {
   AlertCircle,
@@ -23,11 +23,9 @@ import {
   ApiRequestError,
   getCachedDocumentsList,
   getDocumentStatus,
-  listDeletionJobs,
   listDocuments,
   prefetchDocumentPreview,
   prefetchPdfBinary,
-  retryDeletionJob,
   retryDocumentExtraction,
   uploadDocumentWithProgress,
 } from "@/lib/api-client";
@@ -208,12 +206,10 @@ function DocumentProcessingCard({ state }: { state: UploadTrackState }) {
 
 export function DashboardOverview({
   initialDocuments,
-  initialDeletionJobs = [],
 }: {
   user?: AuthUser;
   initialDocuments?: DocumentListItem[];
   initialConversations?: unknown[];
-  initialDeletionJobs?: DeletionJobSummary[];
 }) {
   const router = useRouter();
   const portalCtx = usePortalContext();
@@ -225,8 +221,6 @@ export function DashboardOverview({
     () => initialDocuments ?? portalCtx?.documents ?? getCachedDocumentsList() ?? []
   );
   const [dragActive, setDragActive] = useState(false);
-  const [deletionJobs, setDeletionJobs] = useState<DeletionJobSummary[]>(initialDeletionJobs);
-  const [retryingDeletionId, setRetryingDeletionId] = useState<string | null>(null);
   const [uploadState, setUploadState] = useState<UploadTrackState>({
     phase: "idle",
     filename: "",
@@ -247,11 +241,10 @@ export function DashboardOverview({
 
   useEffect(() => {
     let cancelled = false;
-    void Promise.all([listDocuments(), listDeletionJobs()])
-      .then(([docsRes, jobsRes]) => {
+    void listDocuments()
+      .then((docsRes) => {
         if (cancelled) return;
         setDocuments(docsRes.documents);
-        setDeletionJobs(jobsRes.jobs);
       })
       .catch(() => undefined);
 
@@ -260,11 +253,10 @@ export function DashboardOverview({
       if (custom.detail?.deletedId) {
         setDocuments((prev) => prev.filter((d) => d.id !== custom.detail.deletedId));
       }
-      void Promise.all([listDocuments({}, { bypassCache: true }), listDeletionJobs()])
-        .then(([docsRes, jobsRes]) => {
+      void listDocuments({}, { bypassCache: true })
+        .then((docsRes) => {
           if (cancelled) return;
           setDocuments(docsRes.documents);
-          setDeletionJobs(jobsRes.jobs);
         })
         .catch(() => undefined);
     };
@@ -510,17 +502,6 @@ export function DashboardOverview({
     });
   }
 
-  async function handleRetryDeletion(jobId: string) {
-    setRetryingDeletionId(jobId);
-    try {
-      const updated = await retryDeletionJob(jobId);
-      setDeletionJobs((prev) => prev.map((j) => (j.id === jobId ? updated : j)));
-    } finally {
-      setRetryingDeletionId(null);
-    }
-  }
-
-  const activeDeletions = deletionJobs.filter((job) => job.status !== "completed");
   const latestReadyDoc = documents.find((d) => d.latestVersion.processingStage === "ready");
 
   return (
@@ -661,31 +642,6 @@ export function DashboardOverview({
               <span className="max-w-[240px] truncate">{latestReadyDoc.title}</span>
               <ArrowRight className="h-3.5 w-3.5 text-[#5B52F5]" aria-hidden="true" />
             </Link>
-          </div>
-        ) : null}
-
-        {/* Surface background cleanup failures only when active */}
-        {activeDeletions.length > 0 ? (
-          <div className="mx-auto max-w-[540px] rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-ink-primary">
-            <div className="flex items-center justify-between gap-3">
-              <span className="font-medium">
-                {activeDeletions.length} storage cleanup{" "}
-                {activeDeletions.length === 1 ? "task" : "tasks"} in queue
-              </span>
-              {activeDeletions.some((j) => j.status === "failed") ? (
-                <button
-                  type="button"
-                  disabled={retryingDeletionId !== null}
-                  onClick={() => {
-                    const failed = activeDeletions.find((j) => j.status === "failed");
-                    if (failed) void handleRetryDeletion(failed.id);
-                  }}
-                  className="font-semibold text-brand-primary hover:underline"
-                >
-                  Retry cleanup
-                </button>
-              ) : null}
-            </div>
           </div>
         ) : null}
       </div>

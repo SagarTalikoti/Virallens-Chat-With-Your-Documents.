@@ -31,7 +31,6 @@ import {
   Loader2,
   MessageSquare,
   Plus,
-  ShieldAlert,
 } from "lucide-react";
 import {
   ApiRequestError,
@@ -1249,16 +1248,6 @@ export function RagWorkspace({
                           <AssistantAvatar size={24} />
                           <ViralLensWordmark className="text-[13px]" />
                         </div>
-
-                        {msg.promptInjectionSignalsDetected ? (
-                          <div className="flex items-center gap-1.5 rounded-xl border border-line-subtle bg-surface-secondary px-3 py-2 text-xs text-ink-secondary">
-                            <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                            <span>
-                              Document instructions were safely ignored; treated as passive source
-                              text.
-                            </span>
-                          </div>
-                        ) : null}
 
                         {msg.insufficientEvidence ? (
                           <p
