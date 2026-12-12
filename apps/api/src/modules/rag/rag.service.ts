@@ -60,14 +60,17 @@ export class RagService {
     let history: Array<{ role: "user" | "assistant"; content: string }> = [];
 
     if (req.conversationId) {
-      const conv = await this.repo.findConversationForUser(userId, req.conversationId);
+      const [conv, recent] = await Promise.all([
+        this.repo.findConversationForUser(userId, req.conversationId),
+        this.repo.loadRecentMessages(userId, req.conversationId, 6),
+      ]);
       if (!conv) {
         throw new NotFoundError("Conversation not found.", "CONVERSATION_NOT_FOUND");
       }
       if (!scopedDocIds || scopedDocIds.length === 0) {
         scopedDocIds = conv.selectedDocumentIds;
       }
-      history = await this.repo.loadRecentMessages(userId, req.conversationId, 6);
+      history = recent;
     }
 
     const retrieval = await this.retrievalService.retrieveEvidence({
@@ -198,11 +201,18 @@ export class RagService {
       });
     }
 
-    // Rewrite [E1] handles into sequential [1] citations and strip unverified handles
-    let finalAnswer = parsed.answer.replace(/\[(E\d+)\]/gi, (_full, rawHandle: string) => {
-      const num = handleToNumber.get(rawHandle.toUpperCase());
-      return num ? `[${num}]` : "";
-    });
+    // Rewrite [E1] or [E1, E2] handles into verified [1] citations and strip unverified handles / empty []
+    let finalAnswer = parsed.answer
+      .replace(/\[((?:\s*E\d+\s*,?\s*)+)\]/gi, (_full, inner: string) => {
+        const handles = inner.match(/E\d+/gi) ?? [];
+        return handles
+          .map((h) => {
+            const num = handleToNumber.get(h.toUpperCase());
+            return num ? `[${num}]` : "";
+          })
+          .join("");
+      })
+      .replace(/\[\s*\]/g, "");
 
     let finalStatus = parsed.evidenceStatus;
     let insufficientEvidence = finalStatus === "insufficient";

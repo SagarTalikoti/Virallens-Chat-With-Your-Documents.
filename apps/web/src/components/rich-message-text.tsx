@@ -1,37 +1,48 @@
 "use client";
 
-import { Fragment } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import type { CitationReference } from "@virallens/shared";
 
-function renderInlineRichSegments(
-  line: string,
-  citeMap: ReadonlyMap<number, CitationReference>,
-  onSelectCitation: (cite: CitationReference) => void,
-  keyPrefix: string
-) {
-  // Split out inline citations `[1]`, **bold**, and `code` safely without HTML injection.
-  const tokens = line.split(/(\[\d+\]|\*\*[^*\n]+\*\*|`[^`\n]+`)/g);
-  return tokens.map((tok, idx) => {
-    const citeMatch = /^\[(\d+)\]$/.exec(tok);
-    if (citeMatch) {
-      const num = Number(citeMatch[1]);
-      const linked = citeMap.get(num);
-      if (linked) {
-        return (
-          <button
-            key={`${keyPrefix}-${idx}`}
-            type="button"
-            onClick={() => onSelectCitation(linked)}
-            data-testid={`inline-citation-${num}`}
-            title={`Jump to ${linked.documentTitle} (${linked.sourceLabel})`}
-            className="mx-0.5 inline-flex items-center rounded-md bg-brand-tint px-1.5 py-0.5 text-[11px] font-semibold text-brand-primary ring-1 ring-brand-primary/20 transition-all hover:bg-brand-primary hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
-          >
-            [{num}]
-          </button>
-        );
-      }
-    }
+/**
+ * Strips bracketed citation/reference markers (e.g. `[1]`, `[1, 2]`, `[E1]`, `[]`)
+ * from assistant prose outside inline code spans while preserving structured headings,
+ * bullet lists, punctuation, and spacing.
+ */
+export function sanitizeCleanAnswerText(rawText: string): string {
+  const cleanLine = (line: string): string => {
+    // Keep inline `code` segments untouched
+    const parts = line.split(/(`[^`\n]+`)/g);
+    const cleaned = parts
+      .map((part) => {
+        if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+          return part;
+        }
+        return part
+          .replace(/\[\s*\]/g, "")
+          .replace(/\[\s*(?:E?\d+(?:\s*,\s*E?\d+)*)\s*\]/gi, "")
+          .replace(
+            /\[\s*(?:Sources?|Citations?|Ref(?:erence)?s?|Pages?|p\.?)\s*[:#]?\s*[E\d,\s-]*\]/gi,
+            ""
+          )
+          .replace(/\s+([.,;:!?])/g, "$1")
+          .replace(/ {2,}/g, " ");
+      })
+      .join("");
+    return cleaned.replace(/[ \t]+$/g, "");
+  };
 
+  return rawText
+    .split(/\r?\n/)
+    .map(cleanLine)
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function renderInlineRichSegments(line: string, keyPrefix: string) {
+  // Split out **bold** and `code` safely without HTML injection.
+  const tokens = line.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g);
+  return tokens.map((tok, idx) => {
     if (tok.startsWith("**") && tok.endsWith("**") && tok.length > 4) {
       return (
         <strong key={`${keyPrefix}-${idx}`} className="font-semibold text-[#111827]">
@@ -44,7 +55,7 @@ function renderInlineRichSegments(
       return (
         <code
           key={`${keyPrefix}-${idx}`}
-          className="rounded-md bg-surface-secondary px-1.5 py-0.5 font-mono text-[12px] text-brand-primary"
+          className="rounded-md bg-surface-secondary px-1.5 py-0.5 font-mono text-[12px] text-[#4312EE]"
         >
           {tok.slice(1, -1)}
         </code>
@@ -55,27 +66,83 @@ function renderInlineRichSegments(
   });
 }
 
+function useLiquidStreamText(
+  fullText: string,
+  shouldStream: boolean
+): { visibleText: string; streaming: boolean } {
+  const [revealedChars, setRevealedChars] = useState<number>(() =>
+    shouldStream ? 0 : fullText.length
+  );
+
+  useEffect(() => {
+    if (!shouldStream) {
+      setRevealedChars(fullText.length);
+      return;
+    }
+
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reducedMotion || fullText.length <= 24) {
+      setRevealedChars(fullText.length);
+      return;
+    }
+
+    setRevealedChars(0);
+    let rafId = 0;
+    const total = fullText.length;
+    const durationMs = Math.min(620, Math.max(240, Math.round(total * 0.9)));
+    const start = performance.now();
+
+    const step = (now: number) => {
+      const elapsed = now - start;
+      const progress = Math.min(1, elapsed / durationMs);
+      // Smooth ease-out curve for crisp, liquid answer delivery
+      const eased = 1 - Math.pow(1 - progress, 2.2);
+      const targetChars = Math.min(total, Math.max(1, Math.round(total * eased)));
+      // Advance cleanly on word boundaries while streaming
+      if (targetChars < total) {
+        const nextSpace = fullText.indexOf(" ", targetChars);
+        setRevealedChars(nextSpace > 0 && nextSpace - targetChars < 16 ? nextSpace : targetChars);
+        rafId = window.requestAnimationFrame(step);
+      } else {
+        setRevealedChars(total);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(step);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [fullText, shouldStream]);
+
+  const visibleText = useMemo(
+    () => (revealedChars >= fullText.length ? fullText : fullText.slice(0, revealedChars)),
+    [fullText, revealedChars]
+  );
+
+  return { visibleText, streaming: shouldStream && revealedChars < fullText.length };
+}
+
 /**
- * Renders structured assistant answers safely in React with crisp dark headings,
- * bullet lists, bold labels, and clickable source citation pills.
+ * Renders clean, structured assistant answers safely in React with crisp dark headings,
+ * bullet lists, bold labels, and smooth liquid streaming delivery without raw brackets.
  */
 export function RichMessageContent({
   text,
-  citations,
-  onSelectCitation,
+  citations: _citations,
+  onSelectCitation: _onSelectCitation,
   animate = false,
 }: {
   text: string;
-  citations: readonly CitationReference[];
-  onSelectCitation: (cite: CitationReference) => void;
+  citations?: readonly CitationReference[];
+  onSelectCitation?: (cite: CitationReference) => void;
   animate?: boolean;
 }) {
-  const citeMap = new Map<number, CitationReference>();
-  for (const c of citations) {
-    citeMap.set(c.citationNumber, c);
-  }
+  const cleanText = useMemo(() => sanitizeCleanAnswerText(text), [text]);
+  const { visibleText, streaming } = useLiquidStreamText(cleanText, animate);
 
-  const lines = text.split(/\r?\n/);
+  const lines = visibleText.split(/\r?\n/);
   const blocks: Array<
     | { kind: "heading"; level: number; text: string }
     | { kind: "list"; items: string[] }
@@ -134,8 +201,8 @@ export function RichMessageContent({
 
   return (
     <div
-      className={`space-y-3 text-[13.5px] leading-[1.65] text-[#273043] ${
-        animate ? "animate-vl-msg-in" : ""
+      className={`space-y-3 text-[13.5px] leading-[1.68] text-[#273043] ${
+        animate ? "animate-vl-liquid-in" : ""
       }`}
     >
       {blocks.map((block, idx) => {
@@ -143,11 +210,11 @@ export function RichMessageContent({
           return (
             <h4
               key={idx}
-              className={`font-bold tracking-tight text-[#111827] ${
+              className={`font-bold tracking-tight text-[#0E0B4A] ${
                 block.level <= 2 ? "pt-1.5 first:pt-0 text-[15px]" : "pt-1 first:pt-0 text-[14px]"
               }`}
             >
-              {renderInlineRichSegments(block.text, citeMap, onSelectCitation, `h-${idx}`)}
+              {renderInlineRichSegments(block.text, `h-${idx}`)}
             </h4>
           );
         }
@@ -156,8 +223,8 @@ export function RichMessageContent({
           return (
             <ul key={idx} className="space-y-1.5 pl-4">
               {block.items.map((item, liIdx) => (
-                <li key={liIdx} className="list-disc marker:text-[#667085]">
-                  {renderInlineRichSegments(item, citeMap, onSelectCitation, `li-${idx}-${liIdx}`)}
+                <li key={liIdx} className="list-disc marker:text-[#4312EE]/60">
+                  {renderInlineRichSegments(item, `li-${idx}-${liIdx}`)}
                 </li>
               ))}
             </ul>
@@ -166,7 +233,13 @@ export function RichMessageContent({
 
         return (
           <p key={idx}>
-            {renderInlineRichSegments(block.text, citeMap, onSelectCitation, `p-${idx}`)}
+            {renderInlineRichSegments(block.text, `p-${idx}`)}
+            {streaming && idx === blocks.length - 1 ? (
+              <span
+                className="ml-1 inline-block h-3.5 w-1.5 translate-y-0.5 rounded-full bg-[#4312EE]/75 animate-pulse"
+                aria-hidden="true"
+              />
+            ) : null}
           </p>
         );
       })}

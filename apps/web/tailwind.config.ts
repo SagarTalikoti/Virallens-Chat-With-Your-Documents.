@@ -9,9 +9,9 @@ const config: Config = {
       },
       colors: {
         brand: {
-          primary: "#635BFF",
-          hover: "#5244E6",
-          tint: "#F0EEFF",
+          primary: "#4312EE",
+          hover: "#360EC7",
+          tint: "#EFEAFF",
         },
         surface: {
           shell: "#F4F5F9",

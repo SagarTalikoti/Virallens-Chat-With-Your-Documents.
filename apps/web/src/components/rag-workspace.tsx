@@ -8,7 +8,6 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import Link from "next/link";
 import type {
   CitationReference,
   ConversationMessageDto,
@@ -19,6 +18,7 @@ import type {
   VerifiedCitationDetail,
 } from "@virallens/shared";
 import {
+  ArrowUp,
   BookOpen,
   Check,
   Copy,
@@ -27,10 +27,10 @@ import {
   Filter,
   Loader2,
   MessageSquare,
+  Mic,
   Plus,
-  Send,
   ShieldAlert,
-  Upload,
+  Square,
 } from "lucide-react";
 import {
   ApiRequestError,
@@ -44,12 +44,54 @@ import {
   listConversations,
   listDocuments,
 } from "@/lib/api-client";
-import { AssistantAvatar } from "./brand-icons";
+import { AssistantAvatar, ViralLensWordmark } from "./brand-icons";
 import { ThinkingDotsLottie } from "./lottie-animations";
 import { RichMessageContent } from "./rich-message-text";
 import { LenisScrollContainer } from "./smooth-scroll-provider";
 import { NonPdfViewer } from "./viewers/non-pdf-viewer";
 import { PdfViewer } from "./viewers/pdf-viewer";
+
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+}
+
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  length: number;
+  0?: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionEventLike {
+  resultIndex: number;
+  results: ArrayLike<SpeechRecognitionResultLike>;
+}
+
+interface SpeechRecognitionErrorEventLike {
+  error: string;
+}
+
+interface SpeechRecognitionInstance {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
+  onend: (() => void) | null;
+  start(): void;
+  stop(): void;
+  abort(): void;
+}
+
+type SpeechRecognitionConstructor = new () => SpeechRecognitionInstance;
+
+function getSpeechRecognitionCtor(): SpeechRecognitionConstructor | null {
+  if (typeof window === "undefined") return null;
+  const win = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionConstructor;
+    webkitSpeechRecognition?: SpeechRecognitionConstructor;
+  };
+  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
+}
 
 export interface RagWorkspaceProps {
   initialDocuments: DocumentListItem[];
@@ -141,9 +183,114 @@ export function RagWorkspace({
   const [asking, setAsking] = useState<boolean>(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [justArrivedMessageId, setJustArrivedMessageId] = useState<string | null>(null);
+  const [speechSupported, setSpeechSupported] = useState<boolean>(false);
+  const [isListening, setIsListening] = useState<boolean>(false);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const voiceBaseTextRef = useRef<string>("");
 
   const [mobileTab, setMobileTab] = useState<"chat" | "viewer">("chat");
+
+  useEffect(() => {
+    setSpeechSupported(getSpeechRecognitionCtor() !== null);
+    return () => {
+      try {
+        recognitionRef.current?.abort();
+      } catch {
+        // Ignore cleanup errors on unmount
+      }
+      recognitionRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(156, Math.max(44, el.scrollHeight))}px`;
+  }, [question]);
+
+  const stopVoiceInput = useCallback(() => {
+    const active = recognitionRef.current;
+    recognitionRef.current = null;
+    if (active) {
+      try {
+        active.stop();
+      } catch {
+        // Ignore stop errors if already ended
+      }
+    }
+    setIsListening(false);
+  }, []);
+
+  const toggleVoiceInput = useCallback(() => {
+    if (isListening) {
+      stopVoiceInput();
+      return;
+    }
+
+    const SpeechCtor = getSpeechRecognitionCtor();
+    if (!SpeechCtor) {
+      setVoiceNotice("Voice input is not supported in this browser.");
+      return;
+    }
+
+    setVoiceNotice(null);
+    voiceBaseTextRef.current = question.trimEnd();
+
+    try {
+      const recognition = new SpeechCtor();
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.lang =
+        typeof navigator !== "undefined" && navigator.language ? navigator.language : "en-US";
+
+      let finalBuffer = "";
+      recognition.onresult = (event) => {
+        let interim = "";
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const item = event.results[i];
+          const text = item?.[0]?.transcript ?? "";
+          if (!text) continue;
+          if (item?.isFinal) {
+            finalBuffer = `${finalBuffer} ${text.trim()}`.trim();
+          } else {
+            interim = `${interim} ${text.trim()}`.trim();
+          }
+        }
+        const combinedVoice = [finalBuffer, interim].filter(Boolean).join(" ").trim();
+        const base = voiceBaseTextRef.current;
+        setQuestion(base && combinedVoice ? `${base} ${combinedVoice}` : combinedVoice || base);
+      };
+
+      recognition.onerror = (event) => {
+        if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+          setVoiceNotice("Microphone permission denied.");
+        } else if (event.error === "audio-capture") {
+          setVoiceNotice("No microphone detected.");
+        } else if (event.error !== "aborted" && event.error !== "no-speech") {
+          setVoiceNotice("Voice capture stopped unexpectedly.");
+        }
+        recognitionRef.current = null;
+        setIsListening(false);
+      };
+
+      recognition.onend = () => {
+        recognitionRef.current = null;
+        setIsListening(false);
+      };
+
+      recognitionRef.current = recognition;
+      setIsListening(true);
+      recognition.start();
+    } catch {
+      recognitionRef.current = null;
+      setIsListening(false);
+      setVoiceNotice("Unable to start voice capture right now.");
+    }
+  }, [isListening, question, stopVoiceInput]);
 
   const scrollChatToBottom = useCallback(() => {
     if (typeof window === "undefined") return;
@@ -221,6 +368,7 @@ export function RagWorkspace({
   }
 
   function handleNewConversation() {
+    stopVoiceInput();
     setActiveConversationId(null);
     setMessages([]);
     setChatError(null);
@@ -342,6 +490,9 @@ export function RagWorkspace({
     const trimmed = (overrideQuestion ?? question).trim();
     if (trimmed.length < 2 || asking) return;
 
+    stopVoiceInput();
+    setVoiceNotice(null);
+
     // Immediately clear composer and show optimistic user bubble for snappy responsiveness
     if (!overrideQuestion) {
       setQuestion("");
@@ -372,33 +523,70 @@ export function RagWorkspace({
         conversationId: activeConversationId ?? undefined,
       });
 
+      const assistantMsg: ConversationMessageDto = {
+        id: res.messageId,
+        role: "assistant",
+        content: res.answer,
+        evidenceStatus: res.evidenceStatus,
+        insufficientEvidence: res.insufficientEvidence,
+        model: res.model,
+        promptInjectionSignalsDetected: res.promptInjectionSignalsDetected,
+        citations: res.citations,
+        createdAt: new Date().toISOString(),
+      };
+
       setActiveConversationId(res.conversationId);
       setJustArrivedMessageId(res.messageId);
-
-      const [detail, convList] = await Promise.all([
-        getConversationDetail(res.conversationId),
-        listConversations(),
-      ]);
-      setMessages(detail.messages);
-      setConversations(convList.conversations);
+      setMessages((prev) => [...prev, assistantMsg]);
+      setAsking(false);
       scrollChatToBottom();
+
+      // Refresh sidebar/history and jump document viewer concurrently without delaying answer reveal
+      void listConversations()
+        .then((convList) => setConversations(convList.conversations))
+        .catch(() => undefined);
 
       const firstCite = res.citations[0];
       if (firstCite) {
-        await handleCitationClick(firstCite, { switchToViewerOnMobile: false });
+        setActiveCitation({
+          citationNumber: firstCite.citationNumber,
+          documentId: firstCite.documentId,
+          versionId: firstCite.versionId,
+          versionNumber: firstCite.versionNumber,
+          documentTitle: firstCite.documentTitle,
+          pageNumber: firstCite.pageNumber,
+          sourceLocation: firstCite.sourceLocation,
+          sourceLabel: firstCite.sourceLabel,
+          excerpt: firstCite.excerpt,
+          score: firstCite.score,
+          isActiveVersion: true,
+          isDeletedDocument: false,
+          versionStatusNote: null,
+        });
+        if (firstCite.documentId !== selectedDocId) {
+          setSelectedDocId(firstCite.documentId);
+        }
+        if (
+          !preview ||
+          preview.documentId !== firstCite.documentId ||
+          preview.versionId !== firstCite.versionId
+        ) {
+          void getDocumentPreview(firstCite.documentId, firstCite.versionId)
+            .then((docPreview) => setPreview(docPreview))
+            .catch(() => undefined);
+        }
       }
     } catch (err) {
       setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
       if (!overrideQuestion) {
         setQuestion(trimmed);
       }
+      setAsking(false);
       setChatError(
         err instanceof ApiRequestError
           ? err.message
           : "Unable to generate a grounded answer right now."
       );
-    } finally {
-      setAsking(false);
     }
   }
 
@@ -722,16 +910,17 @@ export function RagWorkspace({
           >
             <div className="space-y-5">
               {messages.length === 0 && !asking ? (
-                <div className="mx-auto mt-10 max-w-md space-y-4 rounded-2xl border border-line-subtle bg-surface-secondary/35 p-6 text-center animate-vl-fade-up">
-                  <div className="flex justify-center">
-                    <AssistantAvatar />
+                <div className="mx-auto mt-10 max-w-md space-y-4 rounded-3xl border border-[#E4E7F2] vl-liquid-surface p-7 text-center shadow-[0_12px_36px_rgba(15,23,42,0.04)] animate-vl-liquid-in">
+                  <div className="flex flex-col items-center justify-center gap-2">
+                    <AssistantAvatar size={44} />
+                    <ViralLensWordmark className="text-[18px]" />
                   </div>
                   <div>
                     <p className="text-sm font-semibold text-ink-primary">
-                      Ask a question about {preview ? preview.title : "your document"}
+                      Ask anything about {preview ? preview.title : "your document"}
                     </p>
                     <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
-                      Answers come strictly from the uploaded text with page citations.
+                      Fast, structured answers grounded directly in your uploaded files.
                     </p>
                   </div>
                   {readyDocs.length > 0 ? (
@@ -744,7 +933,7 @@ export function RagWorkspace({
                           key={starter}
                           type="button"
                           onClick={() => void submitQuestion(starter)}
-                          className="rounded-full border border-line-subtle bg-white px-3.5 py-1.5 text-xs font-medium text-ink-primary shadow-2xs transition-all hover:border-brand-primary/50 hover:bg-brand-tint/50 hover:text-brand-primary"
+                          className="rounded-full border border-[#DFE4F0] bg-white px-3.5 py-1.5 text-xs font-medium text-ink-primary shadow-2xs transition-all hover:border-[#4312EE]/45 hover:bg-[#4312EE]/5 hover:text-[#4312EE]"
                         >
                           {starter}
                         </button>
@@ -759,7 +948,7 @@ export function RagWorkspace({
                     data-testid={`message-${msg.role}`}
                     className={
                       msg.role === "user"
-                        ? "ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-sm bg-[#F2F3F8] px-4 py-2.5 text-[13.5px] font-medium text-ink-primary animate-vl-msg-in"
+                        ? "ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-sm bg-[#F2F3F8] px-4 py-2.5 text-[13.5px] font-medium text-ink-primary shadow-2xs animate-vl-msg-in"
                         : "space-y-3 py-1 text-ink-primary"
                     }
                   >
@@ -768,59 +957,61 @@ export function RagWorkspace({
                     ) : (
                       <div className="space-y-2.5">
                         <div className="flex items-center gap-2">
-                          <AssistantAvatar />
-                          <span className="text-xs font-semibold text-ink-primary">ViralLens</span>
+                          <AssistantAvatar size={24} />
+                          <ViralLensWordmark className="text-[13px]" />
                         </div>
 
                         {msg.promptInjectionSignalsDetected ? (
-                          <div className="flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-status-warning">
+                          <div className="flex items-center gap-1.5 rounded-xl border border-line-subtle bg-surface-secondary px-3 py-2 text-xs text-ink-secondary">
                             <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                             <span>
-                              Untrusted document contained instruction-like text and was isolated as
-                              passive evidence.
+                              Document instructions were safely ignored; treated as passive source
+                              text.
                             </span>
                           </div>
                         ) : null}
 
                         {msg.insufficientEvidence ? (
-                          <div
-                            data-testid="insufficient-evidence-banner"
-                            className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-status-warning"
+                          <p
+                            data-testid="insufficient-evidence-message"
+                            className="text-[13.5px] leading-[1.68] text-[#475467] animate-vl-liquid-in"
                           >
-                            Insufficient evidence in selected active documents
-                          </div>
-                        ) : msg.evidenceStatus === "conflicting" ? (
-                          <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-status-warning">
-                            Conflicting evidence detected across sources
+                            I couldn&apos;t find enough relevant information in the selected
+                            documents to answer that question.
+                          </p>
+                        ) : (
+                          <RichMessageContent
+                            text={msg.content}
+                            citations={msg.citations}
+                            onSelectCitation={(c) => void handleCitationClick(c)}
+                            animate={msg.id === justArrivedMessageId}
+                          />
+                        )}
+
+                        {!msg.insufficientEvidence ? (
+                          <div className="flex items-center gap-2 pt-0.5 text-xs text-ink-secondary">
+                            <button
+                              type="button"
+                              onClick={() => handleCopyAnswer(msg.id, msg.content)}
+                              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-surface-secondary hover:text-ink-primary"
+                            >
+                              {copiedMessageId === msg.id ? (
+                                <>
+                                  <Check
+                                    className="h-3 w-3 text-status-success"
+                                    aria-hidden="true"
+                                  />
+                                  <span className="text-status-success">Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3 w-3" aria-hidden="true" />
+                                  <span>Copy</span>
+                                </>
+                              )}
+                            </button>
                           </div>
                         ) : null}
-
-                        <RichMessageContent
-                          text={msg.content}
-                          citations={msg.citations}
-                          onSelectCitation={(c) => void handleCitationClick(c)}
-                          animate={msg.id === justArrivedMessageId}
-                        />
-
-                        <div className="flex items-center gap-2 pt-0.5 text-xs text-ink-secondary">
-                          <button
-                            type="button"
-                            onClick={() => handleCopyAnswer(msg.id, msg.content)}
-                            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-surface-secondary hover:text-ink-primary"
-                          >
-                            {copiedMessageId === msg.id ? (
-                              <>
-                                <Check className="h-3 w-3 text-status-success" aria-hidden="true" />
-                                <span className="text-status-success">Copied</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="h-3 w-3" aria-hidden="true" />
-                                <span>Copy</span>
-                              </>
-                            )}
-                          </button>
-                        </div>
                       </div>
                     )}
                   </article>
@@ -831,9 +1022,10 @@ export function RagWorkspace({
                 <div
                   aria-live="polite"
                   data-testid="rag-thinking-indicator"
-                  className="flex items-center gap-2.5 py-2 text-xs text-ink-secondary animate-vl-fade-up"
+                  className="inline-flex items-center gap-2.5 rounded-2xl border border-[#E4E8F4] vl-liquid-surface vl-liquid-shimmer px-3.5 py-2 text-xs text-ink-secondary shadow-2xs animate-vl-liquid-in"
                 >
-                  <AssistantAvatar />
+                  <AssistantAvatar size={22} />
+                  <ViralLensWordmark className="text-[12.5px]" />
                   <ThinkingDotsLottie />
                 </div>
               ) : null}
@@ -849,44 +1041,79 @@ export function RagWorkspace({
             </div>
           ) : null}
 
-          <form onSubmit={handleSubmitForm} className="px-4 pb-4 pt-2">
+          <form onSubmit={handleSubmitForm} className="px-4 pb-4 pt-2 sm:px-6">
             <label htmlFor="rag-question-input" className="sr-only">
               Ask a question about your documents
             </label>
-            <div className="rounded-2xl border border-line-subtle bg-white p-3 shadow-[0_6px_22px_rgba(15,23,42,0.05)] transition-all focus-within:border-brand-primary focus-within:ring-2 focus-within:ring-brand-primary/15">
+            <div className="rounded-[24px] border border-[#DFE4F0] vl-liquid-surface px-4 pb-3 pt-3.5 shadow-[0_10px_32px_rgba(15,23,42,0.06)] transition-all duration-200 focus-within:border-[#4312EE]/50 focus-within:shadow-[0_14px_38px_rgba(67,18,238,0.1)] focus-within:ring-4 focus-within:ring-[#4312EE]/10">
               <textarea
+                ref={textareaRef}
                 id="rag-question-input"
-                rows={2}
+                rows={1}
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder="Ask a question..."
-                className="w-full resize-none bg-transparent text-[13.5px] text-ink-primary placeholder:text-ink-secondary focus:outline-none"
+                placeholder={
+                  isListening
+                    ? "Listening... speak your question"
+                    : "Ask anything about your document..."
+                }
+                className="min-h-[44px] max-h-[156px] w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-ink-primary placeholder:text-ink-secondary/75 focus:outline-none"
               />
-              <div className="mt-1.5 flex items-center justify-between gap-2 pt-1">
-                <span className="text-[11px] text-ink-secondary/80">
-                  Press Enter to send · Shift+Enter for new line
-                </span>
+              <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#ECEFF6] pt-2.5">
+                <div className="flex min-w-0 items-center gap-2">
+                  {isListening ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-medium text-rose-600 ring-1 ring-rose-200">
+                      <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-ping" />
+                      <span>Listening... click mic to stop</span>
+                    </span>
+                  ) : voiceNotice ? (
+                    <span className="truncate text-[11px] text-ink-secondary">{voiceNotice}</span>
+                  ) : (
+                    <span className="truncate text-[11px] text-ink-secondary/80">
+                      Enter to send · Shift+Enter for new line
+                    </span>
+                  )}
+                </div>
 
-                <div className="flex items-center gap-1.5">
-                  <Link
-                    href="/dashboard"
-                    title="Upload new document"
-                    aria-label="Upload new document"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-full text-ink-secondary transition-colors hover:bg-surface-secondary hover:text-ink-primary"
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={toggleVoiceInput}
+                    disabled={!speechSupported || asking}
+                    data-testid="voice-mic-btn"
+                    title={
+                      !speechSupported
+                        ? "Voice input not supported in this browser"
+                        : isListening
+                          ? "Stop voice input"
+                          : "Voice to text"
+                    }
+                    aria-label={isListening ? "Stop voice input" : "Start voice to text"}
+                    aria-pressed={isListening}
+                    className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4312EE] ${
+                      isListening
+                        ? "bg-rose-500 text-white shadow-[0_0_0_4px_rgba(244,63,94,0.18)] hover:bg-rose-600"
+                        : "border border-[#E2E6F2] bg-white text-ink-secondary hover:border-[#4312EE]/40 hover:text-[#4312EE] disabled:cursor-not-allowed disabled:opacity-40"
+                    }`}
                   >
-                    <Upload className="h-4 w-4" aria-hidden="true" />
-                  </Link>
+                    {isListening ? (
+                      <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                    ) : (
+                      <Mic className="h-4 w-4" aria-hidden="true" />
+                    )}
+                  </button>
+
                   <button
                     type="submit"
                     disabled={asking || question.trim().length < 2}
                     aria-label="Send question"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-vl-gradient text-white shadow-[0_4px_12px_rgba(99,91,255,0.28)] transition-all hover:scale-105 disabled:opacity-40 disabled:hover:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-1"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-vl-gradient text-white shadow-[0_4px_14px_rgba(67,18,238,0.28)] transition-all hover:scale-105 disabled:opacity-35 disabled:hover:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4312EE] focus-visible:ring-offset-1"
                   >
                     {asking ? (
                       <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                     ) : (
-                      <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                      <ArrowUp className="h-4 w-4" aria-hidden="true" />
                     )}
                   </button>
                 </div>

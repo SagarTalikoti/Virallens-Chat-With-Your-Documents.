@@ -44,8 +44,15 @@ export class HybridRetrievalService {
     const anchors = extractQueryAnchors(input.question);
     const effectiveTopK = Math.min(20, Math.max(1, input.topK ?? this.config.finalTopK));
 
+    // Overlap query embedding with DB ownership verification while preserving exact error precedence
+    const embedPromise = this.embeddingProvider
+      .embedTexts([anchors.normalizedQuery])
+      .then((vectors) => ({ ok: true as const, vectors }))
+      .catch((err: unknown) => ({ ok: false as const, err }));
+
     const ownership = await this.repo.verifyOwnedDocuments(input.userId, input.documentIds);
     if (!ownership.allRequestedExist) {
+      void embedPromise;
       throw new NotFoundError(
         "One or more selected documents were not found.",
         "DOCUMENT_NOT_FOUND"
@@ -53,6 +60,7 @@ export class HybridRetrievalService {
     }
 
     if (ownership.readyDocumentCount === 0) {
+      void embedPromise;
       const limitations: string[] = [];
       if (ownership.nonReadyDocuments.length > 0) {
         limitations.push(
@@ -84,18 +92,15 @@ export class HybridRetrievalService {
     }
 
     let queryVectorLiteral: string | null = null;
-    try {
-      const vectors = await this.embeddingProvider.embedTexts([anchors.normalizedQuery]);
-      if (vectors[0]) {
-        queryVectorLiteral = formatVectorForPg(vectors[0], this.embeddingProvider.dimensions);
+    const embedResult = await embedPromise;
+    if (embedResult.ok) {
+      const firstVector = embedResult.vectors[0];
+      if (firstVector) {
+        queryVectorLiteral = formatVectorForPg(firstVector, this.embeddingProvider.dimensions);
       }
-    } catch (err) {
-      // If hosted embedding API key is unconfigured vs transient:
-      // Fail loudly if non-configured so fake/partial retrieval isn't mislabeled as semantic search,
-      // unless lexical-only fallback is appropriate? Wait: allow lexical-only fallback on transient
-      // provider outage? No—better to log warning cleanly on transient/notConfigured when lexical has results,
-      // OR rethrow non-transient auth errors? Actually: if EMBEDDING_NOT_CONFIGURED, rethrow so caller knows
-      // embedding setup is missing! On transient rate limit, fallback to lexical-only + warning!
+    } else {
+      const err = embedResult.err;
+      // Fail loudly if embedding API is unconfigured; fallback to lexical branch on transient outages
       if (err instanceof EmbeddingProviderError && err.notConfigured) {
         throw err;
       }
