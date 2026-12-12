@@ -39,7 +39,7 @@ export function BackendAuthNotice({ detail }: { detail?: string }) {
         </div>
         <p className="mt-2 text-sm text-ink-secondary">
           {detail ??
-            "Your Clerk session is active, but the ViralLens backend rejected the session token. Verify that frontend and backend use the same Clerk keys and restart stale API containers."}
+            "Your session is active, but the backend service could not verify the session token. Please retry or sign out and sign in again."}
         </p>
         <div className="mt-4 flex flex-wrap items-center gap-2.5">
           <button

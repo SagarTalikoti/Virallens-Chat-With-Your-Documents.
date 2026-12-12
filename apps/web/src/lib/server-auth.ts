@@ -55,24 +55,30 @@ export async function getServerSessionUserResult(
       signal: AbortSignal.timeout(timeoutMs),
     });
 
+    const isProd = process.env.NODE_ENV === "production";
     if (res.status === 401 || res.status === 403) {
       return {
         status: "backend_unauthorized",
-        reason:
-          "Your Clerk browser session is active, but the Express API rejected the JWT (HTTP " +
-          String(res.status) +
-          "). Confirm backend CLERK_SECRET_KEY / NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY match your frontend instance.",
+        reason: isProd
+          ? "Your session could not be verified with the backend service. Please sign out and sign in again."
+          : "Your Clerk browser session is active, but the Express API rejected the JWT (HTTP " +
+            String(res.status) +
+            "). Confirm backend and frontend Clerk keys match your active instance.",
       };
     }
     if (res.status === 502 || res.status === 503 || res.status === 504) {
       return {
         status: "waking",
-        reason: `Backend API returned HTTP ${res.status} while starting up.`,
+        reason: isProd
+          ? "The backend service is starting up. Please retry in a few seconds."
+          : `Backend API returned HTTP ${res.status} while starting up.`,
       };
     }
     if (!res.ok) {
       throw new Error(
-        `Backend API /api/auth/me returned HTTP ${res.status}. Verify API health, DATABASE_URL, and CORS/Clerk alignment.`
+        isProd
+          ? `Backend API returned an unexpected status (${res.status}).`
+          : `Backend API /api/auth/me returned HTTP ${res.status}. Verify API health and configuration.`
       );
     }
 

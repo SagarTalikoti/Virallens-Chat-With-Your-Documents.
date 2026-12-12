@@ -26,6 +26,7 @@ import {
   listDeletionJobs,
   listDocuments,
   prefetchDocumentPreview,
+  prefetchPdfBinary,
   retryDeletionJob,
   retryDocumentExtraction,
   uploadDocumentWithProgress,
@@ -303,6 +304,9 @@ export function DashboardOverview({
               errorMessage: null,
             });
             prefetchDocumentPreview(docId);
+            if (filename.toLowerCase().endsWith(".pdf")) {
+              prefetchPdfBinary(docId);
+            }
             window.dispatchEvent(new CustomEvent("virallens:documents-updated"));
             router.push(`/workspace?documentId=${encodeURIComponent(docId)}`);
             return;

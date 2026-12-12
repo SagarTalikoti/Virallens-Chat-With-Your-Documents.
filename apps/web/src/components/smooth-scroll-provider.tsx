@@ -3,18 +3,22 @@
 import Lenis from "lenis";
 import { useEffect, useRef, type ReactNode } from "react";
 
-function prefersReducedMotion(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+function shouldSkipLenis(): boolean {
+  if (typeof window === "undefined") return true;
+  if (typeof window.matchMedia === "function") {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return true;
+    if (window.matchMedia("(pointer: coarse)").matches) return true;
+  }
+  return false;
 }
 
 /**
  * Enables buttery Lenis inertia scrolling across top-level document routes
- * while honoring prefers-reduced-motion.
+ * on pointer devices while keeping native touch/reduced-motion scrolling fast.
  */
 export function SmoothScrollProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
-    if (prefersReducedMotion()) return;
+    if (shouldSkipLenis()) return;
 
     const lenis = new Lenis({
       duration: 0.95,
@@ -67,7 +71,7 @@ export function LenisScrollContainer({
   useEffect(() => {
     const wrapper = resolvedRef.current;
     const content = contentRef.current;
-    if (!wrapper || !content || prefersReducedMotion()) return;
+    if (!wrapper || !content || shouldSkipLenis()) return;
 
     const lenis = new Lenis({
       wrapper,

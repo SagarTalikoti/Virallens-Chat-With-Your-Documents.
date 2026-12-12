@@ -1,17 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DocumentExtractedUnit } from "@virallens/shared";
 import type { PDFDocumentProxy } from "pdfjs-dist";
-import {
-  AlertTriangle,
-  ChevronLeft,
-  ChevronRight,
-  Loader2,
-  PanelLeft,
-  ZoomIn,
-  ZoomOut,
-} from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, PanelLeft, ZoomIn, ZoomOut } from "lucide-react";
 import type * as PdfJsModule from "pdfjs-dist";
 import { getAuthToken, fetchPdfBinaryCached } from "@/lib/api-client";
 import { DocumentViewerSkeleton } from "@/components/page-skeletons";
@@ -33,12 +25,155 @@ export interface PdfViewerProps {
   targetPage: number;
   highlightExcerpt?: string | null;
   units: readonly DocumentExtractedUnit[];
+  onLoadingStateChange?: (loading: boolean) => void;
+}
+
+function PdfPageThumbnail({
+  pdfDoc,
+  pageNumber,
+  active,
+  railRootRef,
+  defaultAspect,
+  onSelect,
+}: {
+  pdfDoc: PDFDocumentProxy;
+  pageNumber: number;
+  active: boolean;
+  railRootRef: React.RefObject<HTMLElement | null>;
+  defaultAspect: number;
+  onSelect: (page: number) => void;
+}) {
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [shouldRender, setShouldRender] = useState(pageNumber <= 10);
+  const [rendered, setRendered] = useState(false);
+  const [aspect, setAspect] = useState(defaultAspect);
+
+  useEffect(() => {
+    if (shouldRender) return;
+    const el = buttonRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setShouldRender(true);
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setShouldRender(true);
+          io.disconnect();
+        }
+      },
+      { root: railRootRef.current, rootMargin: "320px 0px" }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [shouldRender, railRootRef]);
+
+  useEffect(() => {
+    if (active && buttonRef.current) {
+      buttonRef.current.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }, [active]);
+
+  useEffect(() => {
+    if (!shouldRender) return;
+    let cancelled = false;
+    let cancelRender: (() => void) | null = null;
+
+    async function drawThumb() {
+      try {
+        const page = await pdfDoc.getPage(pageNumber);
+        if (cancelled) return;
+        const baseViewport = page.getViewport({ scale: 1 });
+        setAspect(baseViewport.height / Math.max(1, baseViewport.width));
+
+        const targetCssWidth = 64;
+        const scale = (targetCssWidth * 2) / Math.max(1, baseViewport.width);
+        const viewport = page.getViewport({ scale });
+
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        const context = canvas.getContext("2d");
+        if (!context) return;
+
+        canvas.width = Math.max(1, Math.floor(viewport.width));
+        canvas.height = Math.max(1, Math.floor(viewport.height));
+
+        const task = page.render({
+          canvas,
+          canvasContext: context,
+          viewport,
+        });
+        cancelRender = () => task.cancel();
+        await task.promise;
+        if (!cancelled) {
+          setRendered(true);
+        }
+      } catch {
+        // Non-fatal thumbnail error
+      }
+    }
+
+    void drawThumb();
+    return () => {
+      cancelled = true;
+      if (cancelRender) cancelRender();
+    };
+  }, [shouldRender, pdfDoc, pageNumber]);
+
+  const thumbHeight = Math.round(64 * aspect);
+
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      onClick={() => onSelect(pageNumber)}
+      aria-label={`Jump to page ${pageNumber}`}
+      aria-current={active ? "page" : undefined}
+      className="group flex w-full flex-col items-center gap-1.5 focus-visible:outline-none"
+    >
+      <span
+        className={`block transition-all duration-150 ${
+          active
+            ? "rounded-[9px] bg-[#D6D8E0] p-[5px] shadow-[0_2px_8px_rgba(15,23,42,0.08)]"
+            : "rounded-[5px] border border-[#E2E5EE] bg-white shadow-[0_2px_6px_rgba(15,23,42,0.06)] group-hover:border-[#BFC6D9] group-hover:shadow-sm"
+        }`}
+      >
+        <span
+          className="relative block overflow-hidden rounded-[3px] bg-white"
+          style={{ width: 64, height: thumbHeight }}
+        >
+          {!rendered ? <span className="absolute inset-0 animate-pulse bg-[#F4F5F9]" /> : null}
+          <canvas
+            ref={canvasRef}
+            aria-hidden="true"
+            className={`block h-full w-full transition-opacity duration-150 ${
+              rendered ? "opacity-100" : "opacity-0"
+            }`}
+          />
+        </span>
+      </span>
+
+      <span
+        className={`inline-flex min-w-[20px] items-center justify-center tabular-nums transition-colors ${
+          active
+            ? "h-[21px] rounded-[4px] bg-[#5E3DF5] px-1.5 text-[11px] font-semibold text-white shadow-[0_2px_6px_rgba(94,61,245,0.28)]"
+            : "text-[11px] font-medium text-[#64748B] group-hover:text-ink-primary"
+        }`}
+      >
+        {pageNumber}
+      </span>
+    </button>
+  );
 }
 
 function PdfPageCanvas({
   pdfDoc,
   pageNumber,
-  scale,
+  visualScale,
+  committedScale,
+  defaultWidth,
+  defaultHeight,
   documentTitle,
   eager,
   registerPageElement,
@@ -47,7 +182,10 @@ function PdfPageCanvas({
 }: {
   pdfDoc: PDFDocumentProxy;
   pageNumber: number;
-  scale: number;
+  visualScale: number;
+  committedScale: number;
+  defaultWidth: number;
+  defaultHeight: number;
   documentTitle: string;
   eager: boolean;
   registerPageElement: (pageNum: number, el: HTMLDivElement | null) => void;
@@ -56,9 +194,15 @@ function PdfPageCanvas({
 }) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [rendering, setRendering] = useState(true);
+  const paintedScaleRef = useRef<number>(0);
+
+  const [hasPaintedOnce, setHasPaintedOnce] = useState(false);
   const [pageError, setPageError] = useState<string | null>(null);
   const [shouldRender, setShouldRender] = useState(eager);
+  const [pageDims, setPageDims] = useState<{ width: number; height: number }>({
+    width: defaultWidth,
+    height: defaultHeight,
+  });
 
   const setRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -85,7 +229,7 @@ function PdfPageCanvas({
           io.disconnect();
         }
       },
-      { rootMargin: "650px 0px" }
+      { rootMargin: "750px 0px" }
     );
     io.observe(el);
     return () => io.disconnect();
@@ -93,38 +237,65 @@ function PdfPageCanvas({
 
   useEffect(() => {
     if (!shouldRender) return;
+    if (Math.abs(committedScale - paintedScaleRef.current) < 0.015 && hasPaintedOnce) {
+      return;
+    }
+
     let cancelled = false;
     let cancelRender: (() => void) | null = null;
 
     async function drawPage() {
-      setRendering(true);
       setPageError(null);
       try {
         const page = await pdfDoc.getPage(pageNumber);
         if (cancelled) return;
+
+        const baseViewport = page.getViewport({ scale: 1 });
+        setPageDims((prev) =>
+          Math.abs(prev.width - baseViewport.width) < 0.5 &&
+          Math.abs(prev.height - baseViewport.height) < 0.5
+            ? prev
+            : { width: baseViewport.width, height: baseViewport.height }
+        );
 
         const canvas = canvasRef.current;
         if (!canvas) return;
         const context = canvas.getContext("2d");
         if (!context) return;
 
-        const viewport = page.getViewport({ scale });
+        const viewport = page.getViewport({ scale: committedScale });
         const dpr =
           typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, 1.75) : 1;
-        canvas.width = Math.max(1, Math.floor(viewport.width * dpr));
-        canvas.height = Math.max(1, Math.floor(viewport.height * dpr));
-        canvas.style.width = `${Math.floor(viewport.width)}px`;
-        canvas.style.height = `${Math.floor(viewport.height)}px`;
+        const targetWidth = Math.max(1, Math.floor(viewport.width * dpr));
+        const targetHeight = Math.max(1, Math.floor(viewport.height * dpr));
+
+        // Double-buffer offscreen once already painted so zooming never blanks or flashes
+        const renderTarget =
+          paintedScaleRef.current > 0 ? document.createElement("canvas") : canvas;
+        const targetCtx = renderTarget.getContext("2d");
+        if (!targetCtx) return;
+
+        renderTarget.width = targetWidth;
+        renderTarget.height = targetHeight;
 
         const renderTask = page.render({
-          canvas,
-          canvasContext: context,
+          canvas: renderTarget,
+          canvasContext: targetCtx,
           viewport,
           transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
         });
         cancelRender = () => renderTask.cancel();
         await renderTask.promise;
         if (cancelled) return;
+
+        if (renderTarget !== canvas) {
+          canvas.width = targetWidth;
+          canvas.height = targetHeight;
+          context.drawImage(renderTarget, 0, 0);
+        }
+
+        paintedScaleRef.current = committedScale;
+        setHasPaintedOnce(true);
 
         const textContent = await page.getTextContent();
         if (cancelled) return;
@@ -144,10 +315,6 @@ function PdfPageCanvas({
         if (!/cancel/i.test(msg)) {
           setPageError(msg);
         }
-      } finally {
-        if (!cancelled) {
-          setRendering(false);
-        }
       }
     }
 
@@ -157,17 +324,29 @@ function PdfPageCanvas({
       cancelled = true;
       if (cancelRender) cancelRender();
     };
-  }, [shouldRender, pdfDoc, pageNumber, scale, onPageRendered, onTextLayerStatus]);
+  }, [
+    shouldRender,
+    pdfDoc,
+    pageNumber,
+    committedScale,
+    hasPaintedOnce,
+    onPageRendered,
+    onTextLayerStatus,
+  ]);
+
+  const displayWidth = Math.max(120, Math.round(pageDims.width * visualScale));
+  const displayHeight = Math.max(160, Math.round(pageDims.height * visualScale));
 
   return (
     <div
       ref={setRef}
       data-page-number={pageNumber}
       data-testid={`pdf-page-container-${pageNumber}`}
-      className="relative mx-auto w-fit scroll-mt-4 rounded-lg border border-line-subtle/90 bg-surface-page shadow-[0_3px_14px_rgba(15,23,42,0.07)]"
+      style={{ width: displayWidth, height: displayHeight }}
+      className="relative mx-auto shrink-0 scroll-mt-4 overflow-hidden rounded-lg border border-line-subtle/90 bg-white shadow-[0_3px_14px_rgba(15,23,42,0.07)]"
     >
-      {rendering ? (
-        <div className="flex min-h-[380px] w-full min-w-[260px] flex-col justify-between bg-white p-6 sm:min-w-[440px]">
+      {!hasPaintedOnce && !pageError ? (
+        <div className="absolute inset-0 flex flex-col justify-between bg-white p-6">
           <div className="space-y-3">
             <div className="h-4 w-1/2 animate-pulse rounded bg-surface-secondary" />
             <div className="h-3 w-full animate-pulse rounded bg-surface-secondary" />
@@ -175,27 +354,37 @@ function PdfPageCanvas({
             <div className="h-3 w-4/5 animate-pulse rounded bg-surface-secondary" />
           </div>
           <div className="my-6 h-32 w-full animate-pulse rounded-lg bg-surface-secondary/75" />
-          <div className="flex items-center justify-center gap-2 text-xs text-ink-secondary">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-brand-primary" aria-hidden="true" />
-            <span>Rendering page {pageNumber}...</span>
+          <div className="space-y-2">
+            <div className="h-3 w-5/6 animate-pulse rounded bg-surface-secondary" />
+            <div className="h-3 w-2/3 animate-pulse rounded bg-surface-secondary" />
           </div>
         </div>
       ) : null}
+
       {pageError ? (
         <div className="p-4 text-xs text-status-error">{pageError}</div>
       ) : (
         <canvas
           ref={canvasRef}
           aria-label={`${documentTitle} page ${pageNumber}`}
-          className="block max-w-none"
+          className={`block h-full w-full transition-opacity duration-150 ${
+            hasPaintedOnce ? "opacity-100" : "opacity-0"
+          }`}
         />
       )}
     </div>
   );
 }
 
-export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfViewerProps) {
+export function PdfViewer({
+  contentUrl,
+  documentTitle,
+  targetPage,
+  units,
+  onLoadingStateChange,
+}: PdfViewerProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const railRef = useRef<HTMLElement | null>(null);
   const pageElementsRef = useRef<Map<number, HTMLDivElement>>(new Map());
   const programmaticScrollLockUntil = useRef<number>(0);
 
@@ -204,22 +393,162 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
   const pageNumberRef = useRef<number>(pageNumber);
   pageNumberRef.current = pageNumber;
   const [numPages, setNumPages] = useState<number>(1);
-  const [showPageRail, setShowPageRail] = useState<boolean>(false);
+  const [showPageRail, setShowPageRail] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 640 : true
+  );
   const [fitMode, setFitMode] = useState<"auto" | "manual">("auto");
-  const [manualZoom, setManualZoom] = useState<number>(1.0);
+  const [basePageSize, setBasePageSize] = useState<{ width: number; height: number }>({
+    width: 612,
+    height: 792,
+  });
+
   const [autoFitScale, setAutoFitScale] = useState<number>(1.0);
-  const [basePageWidth, setBasePageWidth] = useState<number>(612);
+  const [manualZoom, setManualZoom] = useState<number>(1.0);
+  const [committedManualScale, setCommittedManualScale] = useState<number>(1.0);
+
   const fitModeRef = useRef(fitMode);
   const autoFitScaleRef = useRef(autoFitScale);
+  const manualZoomRef = useRef(manualZoom);
+  const targetZoomRef = useRef<number>(1.0);
+  const zoomRafRef = useRef<number | null>(null);
+  const commitTimerRef = useRef<number | null>(null);
+  const zoomAnchorRef = useRef<{
+    clientOffsetX: number;
+    clientOffsetY: number;
+    prevScale: number;
+  } | null>(null);
+  const prevVisualScaleRef = useRef<number>(1.0);
+
   fitModeRef.current = fitMode;
   autoFitScaleRef.current = autoFitScale;
+  manualZoomRef.current = manualZoom;
 
   const [loadingDoc, setLoadingDoc] = useState<boolean>(true);
   const [renderedPages, setRenderedPages] = useState<Set<number>>(() => new Set());
   const [textLayerByPage, setTextLayerByPage] = useState<Record<number, boolean>>({});
   const [pdfError, setPdfError] = useState<string | null>(null);
 
-  const effectiveScale = fitMode === "auto" ? autoFitScale : manualZoom;
+  const visualScale = fitMode === "auto" ? autoFitScale : manualZoom;
+  const committedScale = fitMode === "auto" ? autoFitScale : committedManualScale;
+
+  useEffect(() => {
+    onLoadingStateChange?.(loadingDoc);
+  }, [loadingDoc, onLoadingStateChange]);
+
+  const scheduleCommittedZoom = useCallback((nextScale: number) => {
+    if (commitTimerRef.current !== null && typeof window !== "undefined") {
+      window.clearTimeout(commitTimerRef.current);
+    }
+    if (typeof window !== "undefined") {
+      commitTimerRef.current = window.setTimeout(() => {
+        setCommittedManualScale(Number(nextScale.toFixed(3)));
+        commitTimerRef.current = null;
+      }, 150);
+    }
+  }, []);
+
+  const animateZoomToward = useCallback(
+    (
+      nextTarget: number,
+      anchor?: { clientOffsetX: number; clientOffsetY: number },
+      immediate = false
+    ) => {
+      const clamped = Math.min(3.0, Math.max(0.4, nextTarget));
+      const startScale =
+        fitModeRef.current === "auto" ? autoFitScaleRef.current : manualZoomRef.current;
+
+      if (fitModeRef.current === "auto") {
+        manualZoomRef.current = startScale;
+        setCommittedManualScale(startScale);
+        setFitMode("manual");
+      }
+
+      const container = scrollContainerRef.current;
+      if (container) {
+        zoomAnchorRef.current = {
+          clientOffsetX: anchor ? anchor.clientOffsetX : container.clientWidth / 2,
+          clientOffsetY: anchor ? anchor.clientOffsetY : container.clientHeight / 2,
+          prevScale: startScale,
+        };
+      }
+
+      targetZoomRef.current = clamped;
+
+      if (immediate) {
+        if (zoomRafRef.current !== null && typeof window !== "undefined") {
+          window.cancelAnimationFrame(zoomRafRef.current);
+          zoomRafRef.current = null;
+        }
+        manualZoomRef.current = clamped;
+        setManualZoom(clamped);
+        scheduleCommittedZoom(clamped);
+        return;
+      }
+
+      if (zoomRafRef.current !== null || typeof window === "undefined") {
+        scheduleCommittedZoom(clamped);
+        return;
+      }
+
+      const tick = () => {
+        const current = manualZoomRef.current;
+        const target = targetZoomRef.current;
+        const diff = target - current;
+
+        if (Math.abs(diff) < 0.0025) {
+          zoomRafRef.current = null;
+          manualZoomRef.current = target;
+          setManualZoom(target);
+          scheduleCommittedZoom(target);
+          return;
+        }
+
+        const next = current + diff * 0.42;
+        if (container) {
+          zoomAnchorRef.current = {
+            clientOffsetX: anchor ? anchor.clientOffsetX : container.clientWidth / 2,
+            clientOffsetY: anchor ? anchor.clientOffsetY : container.clientHeight / 2,
+            prevScale: current,
+          };
+        }
+        manualZoomRef.current = next;
+        setManualZoom(next);
+        zoomRafRef.current = window.requestAnimationFrame(tick);
+      };
+
+      zoomRafRef.current = window.requestAnimationFrame(tick);
+      scheduleCommittedZoom(clamped);
+    },
+    [scheduleCommittedZoom]
+  );
+
+  // Maintain viewport scroll focal anchor continuously across visual zoom frames
+  useLayoutEffect(() => {
+    const container = scrollContainerRef.current;
+    const anchor = zoomAnchorRef.current;
+    const prevScale = anchor?.prevScale ?? prevVisualScaleRef.current;
+    prevVisualScaleRef.current = visualScale;
+
+    if (!container || !anchor || prevScale <= 0 || Math.abs(visualScale - prevScale) < 0.0001) {
+      return;
+    }
+
+    const ratio = visualScale / prevScale;
+    const contentX = container.scrollLeft + anchor.clientOffsetX;
+    const contentY = container.scrollTop + anchor.clientOffsetY;
+    container.scrollLeft = Math.max(0, contentX * ratio - anchor.clientOffsetX);
+    container.scrollTop = Math.max(0, contentY * ratio - anchor.clientOffsetY);
+    zoomAnchorRef.current = null;
+  }, [visualScale]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== "undefined") {
+        if (zoomRafRef.current !== null) window.cancelAnimationFrame(zoomRafRef.current);
+        if (commitTimerRef.current !== null) window.clearTimeout(commitTimerRef.current);
+      }
+    };
+  }, []);
 
   const registerPageElement = useCallback((pageNum: number, el: HTMLDivElement | null) => {
     if (el) {
@@ -275,34 +604,47 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
     if (!container || typeof ResizeObserver === "undefined") return;
 
     const updateFitScale = () => {
-      const railOffset = showPageRail ? 88 : 0;
-      const availWidth = Math.max(240, container.clientWidth - railOffset - 36);
-      const nextScale = Math.min(1.6, Math.max(0.55, availWidth / Math.max(200, basePageWidth)));
-      setAutoFitScale(Number(nextScale.toFixed(2)));
+      const horizPad = container.clientWidth < 640 ? 20 : 40;
+      const availWidth = Math.max(180, container.clientWidth - horizPad);
+      const nextScale = Math.min(
+        1.6,
+        Math.max(0.28, availWidth / Math.max(200, basePageSize.width))
+      );
+      setAutoFitScale(Number(nextScale.toFixed(3)));
     };
 
     updateFitScale();
     const observer = new ResizeObserver(updateFitScale);
     observer.observe(container);
     return () => observer.disconnect();
-  }, [basePageWidth, showPageRail]);
+  }, [basePageSize.width, showPageRail]);
 
-  // Isolate Ctrl/Cmd+Wheel and trackpad pinch zoom strictly to the PDF viewer, not the website
+  // Isolate Ctrl/Cmd+Wheel and trackpad pinch zoom strictly to the PDF viewer with proportional speed
   useEffect(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
 
     const handleWheel = (event: WheelEvent) => {
-      if (event.ctrlKey || event.metaKey) {
-        event.preventDefault();
-        event.stopPropagation();
-        const delta = event.deltaY < 0 ? 0.12 : -0.12;
-        setFitMode("manual");
-        setManualZoom((prev) => {
-          const base = fitModeRef.current === "auto" ? autoFitScaleRef.current : prev;
-          return Math.min(2.6, Math.max(0.5, Number((base + delta).toFixed(2))));
-        });
-      }
+      if (!(event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      event.stopPropagation();
+
+      let dy = event.deltaY;
+      if (event.deltaMode === 1) dy *= 16;
+      else if (event.deltaMode === 2) dy *= container.clientHeight;
+
+      const base = fitModeRef.current === "auto" ? autoFitScaleRef.current : targetZoomRef.current;
+      const factor = Math.exp(-dy * 0.0028);
+      const next = base * factor;
+      const rect = container.getBoundingClientRect();
+      animateZoomToward(
+        next,
+        {
+          clientOffsetX: event.clientX - rect.left,
+          clientOffsetY: event.clientY - rect.top,
+        },
+        false
+      );
     };
 
     const handleGesture = (event: Event) => {
@@ -317,7 +659,7 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
       container.removeEventListener("gesturestart", handleGesture);
       container.removeEventListener("gesturechange", handleGesture);
     };
-  }, []);
+  }, [animateZoomToward]);
 
   // Load and cache PDFDocumentProxy per contentUrl
   useEffect(() => {
@@ -330,6 +672,7 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
       setPdfError(null);
       setRenderedPages(new Set());
       setTextLayerByPage({});
+      setFitMode("auto");
 
       try {
         const [pdfjs, pdfBytes] = await Promise.all([
@@ -357,7 +700,10 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
         const firstPage = await loadedDoc.getPage(1);
         if (cancelled) return;
         const unitViewport = firstPage.getViewport({ scale: 1 });
-        setBasePageWidth(Math.max(200, unitViewport.width));
+        setBasePageSize({
+          width: Math.max(200, unitViewport.width),
+          height: Math.max(200, unitViewport.height),
+        });
 
         setNumPages(loadedDoc.numPages);
         setPageNumber((prev) => Math.min(Math.max(1, prev), loadedDoc.numPages));
@@ -435,27 +781,26 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
   const currentPageHasNoText = textLayerByPage[pageNumber] === false;
   const pageIndices = Array.from({ length: numPages }, (_, i) => i + 1);
   const isCurrentPageReady = !loadingDoc && renderedPages.has(pageNumber);
+  const defaultAspect = basePageSize.height / Math.max(1, basePageSize.width);
 
   return (
-    <div className="flex h-full flex-col bg-surface-shell">
+    <div className="flex h-full min-h-0 flex-col bg-surface-shell">
       {/* Compact Clean Single-Row PDF Toolbar */}
-      <div className="flex items-center justify-between gap-2 overflow-x-auto border-b border-line-subtle bg-surface-page px-3.5 py-2">
+      <div className="flex shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-line-subtle bg-surface-page px-3.5 py-2">
         <div className="flex shrink-0 items-center gap-1.5">
-          {numPages > 1 ? (
-            <button
-              type="button"
-              onClick={() => setShowPageRail((v) => !v)}
-              aria-label="Toggle page sidebar"
-              title="Toggle page list"
-              className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
-                showPageRail
-                  ? "border-brand-primary/40 bg-brand-tint text-brand-primary"
-                  : "border-line-subtle text-ink-secondary hover:bg-surface-secondary hover:text-ink-primary"
-              }`}
-            >
-              <PanelLeft className="h-3.5 w-3.5" strokeWidth={1.85} aria-hidden="true" />
-            </button>
-          ) : null}
+          <button
+            type="button"
+            onClick={() => setShowPageRail((v) => !v)}
+            aria-label="Toggle page sidebar"
+            title="Toggle page thumbnails"
+            className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
+              showPageRail
+                ? "border-brand-primary/40 bg-brand-tint text-brand-primary"
+                : "border-line-subtle text-ink-secondary hover:bg-surface-secondary hover:text-ink-primary"
+            }`}
+          >
+            <PanelLeft className="h-3.5 w-3.5" strokeWidth={1.85} aria-hidden="true" />
+          </button>
 
           <div className="inline-flex items-center rounded-lg border border-line-subtle bg-surface-secondary/50 p-0.5">
             <button
@@ -489,10 +834,7 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
         <div className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-line-subtle bg-surface-secondary/50 p-0.5">
           <button
             type="button"
-            onClick={() => {
-              setFitMode("manual");
-              setManualZoom(Math.max(0.5, Number((effectiveScale - 0.15).toFixed(2))));
-            }}
+            onClick={() => animateZoomToward(visualScale * 0.86)}
             aria-label="Zoom out"
             className="inline-flex h-6 w-6 items-center justify-center rounded-md text-ink-primary transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
           >
@@ -500,7 +842,13 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
           </button>
           <button
             type="button"
-            onClick={() => setFitMode("auto")}
+            onClick={() => {
+              targetZoomRef.current = autoFitScale;
+              manualZoomRef.current = autoFitScale;
+              setManualZoom(autoFitScale);
+              setCommittedManualScale(autoFitScale);
+              setFitMode("auto");
+            }}
             title="Reset to Auto Fit width"
             data-testid="pdf-zoom-indicator"
             className={`rounded-md px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap tabular-nums transition-colors ${
@@ -510,15 +858,12 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
             }`}
           >
             {fitMode === "auto"
-              ? `Fit ${Math.round(effectiveScale * 100)}%`
-              : `${Math.round(effectiveScale * 100)}%`}
+              ? `Fit ${Math.round(visualScale * 100)}%`
+              : `${Math.round(visualScale * 100)}%`}
           </button>
           <button
             type="button"
-            onClick={() => {
-              setFitMode("manual");
-              setManualZoom(Math.min(2.6, Number((effectiveScale + 0.15).toFixed(2))));
-            }}
+            onClick={() => animateZoomToward(visualScale * 1.16)}
             aria-label="Zoom in"
             className="inline-flex h-6 w-6 items-center justify-center rounded-md text-ink-primary transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
           >
@@ -534,27 +879,25 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
         </div>
       ) : null}
 
-      {/* Main Content Area: Optional Quick Page Strip + Vertical/Slide Pages */}
+      {/* Main Content Area: Every-Page Thumbnail Strip + Smooth Zoomable Pages */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {showPageRail && numPages > 1 ? (
+        {showPageRail && !loadingDoc && pdfDoc ? (
           <nav
+            ref={railRef}
             aria-label="PDF pages"
             data-lenis-prevent="true"
-            className="w-20 shrink-0 space-y-1.5 overflow-y-auto overscroll-contain border-r border-line-subtle bg-surface-page p-2"
+            className="flex w-[104px] shrink-0 flex-col items-center gap-3.5 overflow-y-auto overscroll-contain border-r border-line-subtle bg-[#F7F8FA] px-2.5 py-3.5"
           >
             {pageIndices.map((p) => (
-              <button
-                key={p}
-                type="button"
-                onClick={() => navigateToPage(p)}
-                className={`flex w-full items-center justify-center rounded-lg border py-2 text-xs font-medium tabular-nums transition-all ${
-                  pageNumber === p
-                    ? "border-brand-primary bg-brand-tint text-brand-primary shadow-2xs"
-                    : "border-line-subtle bg-surface-secondary/70 text-ink-secondary hover:bg-white hover:text-ink-primary"
-                }`}
-              >
-                P. {p}
-              </button>
+              <PdfPageThumbnail
+                key={`${contentUrl}-thumb-${p}`}
+                pdfDoc={pdfDoc}
+                pageNumber={p}
+                active={pageNumber === p}
+                railRootRef={railRef}
+                defaultAspect={defaultAspect}
+                onSelect={(page) => navigateToPage(page)}
+              />
             ))}
           </nav>
         ) : null}
@@ -562,8 +905,11 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
         <div
           ref={scrollContainerRef}
           data-lenis-prevent="true"
-          style={{ touchAction: "pan-x pan-y" }}
-          className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain p-4"
+          style={{
+            touchAction: "pan-x pan-y pinch-zoom",
+            WebkitOverflowScrolling: "touch",
+          }}
+          className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain p-2.5 sm:p-4"
         >
           {pdfError ? (
             <div className="mx-auto my-8 max-w-md rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-status-error">
@@ -581,7 +927,7 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
               ) : null}
             </div>
           ) : loadingDoc || !pdfDoc ? (
-            <DocumentViewerSkeleton />
+            <DocumentViewerSkeleton label="Preparing..." />
           ) : (
             <div className="space-y-4">
               {pageIndices.map((p) => (
@@ -589,7 +935,10 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
                   key={`${contentUrl}-${p}`}
                   pdfDoc={pdfDoc}
                   pageNumber={p}
-                  scale={effectiveScale}
+                  visualScale={visualScale}
+                  committedScale={committedScale}
+                  defaultWidth={basePageSize.width}
+                  defaultHeight={basePageSize.height}
                   documentTitle={documentTitle}
                   eager={Math.abs(p - pageNumber) <= 1}
                   registerPageElement={registerPageElement}

@@ -53,7 +53,7 @@ import {
 } from "@/lib/api-client";
 import { AssistantAvatar, FileTypeBadge, ViralLensWordmark } from "./brand-icons";
 import { ThinkingDotsLottie } from "./lottie-animations";
-import { DocumentViewerSkeleton } from "./page-skeletons";
+import { ChatConversationSkeleton, DocumentViewerSkeleton } from "./page-skeletons";
 import { usePortalContext } from "./portal-context";
 import { RichMessageContent } from "./rich-message-text";
 import { LenisScrollContainer } from "./smooth-scroll-provider";
@@ -134,13 +134,28 @@ export function RagWorkspace({
   const [preview, setPreview] = useState<DocumentPreviewResponse | null>(null);
   const [previewLoading, setPreviewLoading] = useState<boolean>(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [switchingDoc, setSwitchingDoc] = useState<boolean>(false);
+  const [pdfLoading, setPdfLoading] = useState<boolean>(false);
 
   const [activeCitation, setActiveCitation] = useState<UiCitationTarget | null>(null);
   const [citationLoading, setCitationLoading] = useState<boolean>(false);
 
+  const handlePdfLoadingChange = useCallback((loading: boolean) => {
+    setPdfLoading(loading);
+  }, []);
+
   const switchActiveDocument = useCallback(
     (docId: string) => {
       if (!docId) return;
+      if (docId !== selectedDocId) {
+        setSwitchingDoc(true);
+        const targetMeta = documents.find((d) => d.id === docId);
+        if (targetMeta?.latestVersion.detectedFormat === "pdf") {
+          setPdfLoading(true);
+        } else {
+          setPdfLoading(false);
+        }
+      }
       setActiveCitation(null);
       setPreviewError(null);
       setScopeMode("selected");
@@ -149,20 +164,41 @@ export function RagWorkspace({
       setDocMenuOpen(false);
       setHistoryMenuOpen(false);
       // Start cleanly scoped to the selected document instead of carrying over previous PDF history
-      setActiveConversationId((prevConvId) => {
-        if (!prevConvId) return null;
-        const conv = conversations.find((c) => c.id === prevConvId);
+      if (activeConversationId) {
+        const conv = conversations.find((c) => c.id === activeConversationId);
         const belongs =
           conv && (conv.documentId === docId || conv.selectedDocumentIds.includes(docId));
         if (!belongs) {
+          setActiveConversationId(null);
           setMessages([]);
-          return null;
         }
-        return prevConvId;
-      });
+      }
     },
-    [conversations]
+    [activeConversationId, conversations, documents, selectedDocId]
   );
+
+  useEffect(() => {
+    if (!switchingDoc) return;
+    if (previewError) {
+      setSwitchingDoc(false);
+      return;
+    }
+    const targetMeta = documents.find((d) => d.id === selectedDocId);
+    const isPdf = targetMeta?.latestVersion.detectedFormat === "pdf";
+    const previewReady = isPdf ? true : !previewLoading && preview?.documentId === selectedDocId;
+    const pdfReady = isPdf ? !pdfLoading : true;
+    if (previewReady && pdfReady) {
+      setSwitchingDoc(false);
+    }
+  }, [
+    switchingDoc,
+    previewLoading,
+    pdfLoading,
+    previewError,
+    preview?.documentId,
+    selectedDocId,
+    documents,
+  ]);
 
   useEffect(() => {
     if (!docMenuOpen && !historyMenuOpen) return;
@@ -763,10 +799,17 @@ export function RagWorkspace({
         }
       : null;
 
+  const showSplitPreparingOverlay =
+    switchingDoc &&
+    messages.length === 0 &&
+    !asking &&
+    !chatError &&
+    (previewLoading || pdfLoading || preview?.documentId !== selectedDocId);
+
   return (
-    <div className="flex min-h-0 w-full max-w-full flex-1 flex-col overflow-x-hidden bg-surface-page lg:h-full">
+    <div className="flex h-full min-h-0 w-full max-w-full flex-1 flex-col overflow-hidden bg-surface-page">
       {/* Compact Mobile Tab Bar (< lg) */}
-      <div className="flex items-center justify-between border-b border-line-subtle bg-surface-page px-3 py-2 lg:hidden">
+      <div className="flex shrink-0 items-center justify-between border-b border-line-subtle bg-surface-page px-3 py-1.5 lg:hidden">
         <span className="truncate text-xs font-semibold text-ink-primary">
           {activeHeaderDoc?.title ?? "Workspace"}
         </span>
@@ -801,7 +844,20 @@ export function RagWorkspace({
       </div>
 
       {/* Two-Column Split Workspace (Left: Document Viewer, Right: Conversation) */}
-      <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 lg:grid-cols-12 lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden">
+      <div className="relative grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] overflow-hidden lg:grid-cols-12">
+        {showSplitPreparingOverlay ? (
+          <div
+            data-testid="workspace-preparing-overlay"
+            className="absolute inset-0 z-30 grid grid-cols-1 bg-white lg:grid-cols-12"
+          >
+            <div className="flex min-h-0 flex-col border-b border-line-subtle bg-white lg:col-span-6 lg:border-b-0 lg:border-r">
+              <DocumentViewerSkeleton label="Preparing..." />
+            </div>
+            <div className="hidden min-h-0 flex-col bg-white lg:col-span-6 lg:flex">
+              <ChatConversationSkeleton />
+            </div>
+          </div>
+        ) : null}
         {/* LEFT PANEL: Document Viewer */}
         <section
           aria-label="Document evidence viewer"
@@ -873,6 +929,7 @@ export function RagWorkspace({
                   targetPage={effectiveTargetPage}
                   highlightExcerpt={null}
                   units={preview.units}
+                  onLoadingStateChange={handlePdfLoadingChange}
                 />
               ) : (
                 <NonPdfViewer
@@ -891,6 +948,7 @@ export function RagWorkspace({
                 targetPage={effectiveTargetPage}
                 highlightExcerpt={null}
                 units={[]}
+                onLoadingStateChange={handlePdfLoadingChange}
               />
             ) : previewLoading || citationLoading ? (
               <DocumentViewerSkeleton />

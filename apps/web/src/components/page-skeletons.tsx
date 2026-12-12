@@ -82,41 +82,67 @@ export function RouteTransitionLoader({ label = "Loading view..." }: { label?: s
   );
 }
 
-export function DocumentViewerSkeleton() {
+export function PreparingDocumentGraphic({ label = "Preparing..." }: { label?: string }) {
   return (
     <div
-      className="flex h-full flex-col bg-surface-shell"
+      className="flex h-full min-h-[260px] w-full flex-col items-center justify-center bg-white p-8 text-center"
+      aria-busy="true"
+      aria-label={label}
+    >
+      <div className="relative h-14 w-16 select-none" aria-hidden="true">
+        {/* Back translucent sheets (trail right, matching stacked page flip card) */}
+        <div className="animate-vl-doc-trail-2 absolute left-5 top-1 h-12 w-10 rounded-[7px] bg-[#FCA5A5]/70" />
+        <div className="animate-vl-doc-trail-1 absolute left-3.5 top-0.5 h-12 w-10 rounded-[7px] bg-[#F87171]/80" />
+        {/* Front coral-red document sheet with crisp lines */}
+        <div className="animate-vl-doc-front relative left-1.5 top-0 flex h-12 w-10 flex-col justify-center gap-1.5 rounded-[7px] bg-[#F24B4B] px-2 shadow-[0_6px_16px_rgba(242,75,75,0.22)]">
+          <span className="h-[2.5px] w-full rounded-full bg-white/85" />
+          <span className="h-[2.5px] w-full rounded-full bg-white/85" />
+          <span className="h-[2.5px] w-full rounded-full bg-white/85" />
+          <span className="h-[2.5px] w-3/5 rounded-full bg-white/85" />
+        </div>
+      </div>
+      <p className="mt-3 text-[13px] font-medium tracking-[-0.01em] text-[#334155]">{label}</p>
+    </div>
+  );
+}
+
+export function ChatConversationSkeleton() {
+  return (
+    <div
+      className="flex h-full flex-col bg-white p-6 sm:p-7"
+      aria-busy="true"
+      aria-label="Loading conversation"
+    >
+      <div className="space-y-8">
+        {[0, 1].map((block) => (
+          <div key={block} className="space-y-3">
+            <div className="flex items-center gap-3">
+              <div className="h-6 w-6 shrink-0 animate-pulse rounded-full bg-[#EAECEF]" />
+              <div className="h-5 w-36 animate-pulse rounded-md bg-gradient-to-r from-[#ECEEF2] via-[#F4F6F9] to-[#ECEEF2]" />
+            </div>
+            <div className="space-y-2.5 pl-9">
+              {[0, 1, 2, 3, 4].map((line) => (
+                <div
+                  key={line}
+                  className="h-[18px] w-full animate-pulse rounded-md bg-gradient-to-r from-[#EBEDF1] via-[#F5F7FA] to-[#EBEDF1]"
+                />
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function DocumentViewerSkeleton({ label = "Preparing..." }: { label?: string }) {
+  return (
+    <div
+      className="flex h-full flex-col bg-white"
       aria-busy="true"
       aria-label="Loading document preview"
     >
-      <div className="flex items-center justify-between border-b border-line-subtle bg-surface-page px-3 py-2">
-        <div className="flex items-center gap-2">
-          <div className="h-6 w-20 animate-pulse rounded-lg bg-surface-secondary" />
-          <div className="h-6 w-28 animate-pulse rounded-lg bg-surface-secondary" />
-        </div>
-        <div className="flex items-center gap-1.5">
-          <div className="h-6 w-12 animate-pulse rounded-lg bg-surface-secondary" />
-          <div className="h-6 w-16 animate-pulse rounded-lg bg-surface-secondary" />
-        </div>
-      </div>
-
-      <div className="flex-1 overflow-hidden p-4 sm:p-6">
-        <div className="mx-auto max-w-[600px] space-y-4 rounded-xl border border-line-subtle bg-surface-page p-6 shadow-[0_3px_14px_rgba(15,23,42,0.05)]">
-          <div className="h-5 w-2/3 animate-pulse rounded bg-surface-secondary" />
-          <div className="space-y-2.5 pt-2">
-            <div className="h-3 w-full animate-pulse rounded bg-surface-secondary" />
-            <div className="h-3 w-11/12 animate-pulse rounded bg-surface-secondary" />
-            <div className="h-3 w-4/5 animate-pulse rounded bg-surface-secondary" />
-            <div className="h-3 w-full animate-pulse rounded bg-surface-secondary" />
-          </div>
-          <div className="h-28 w-full animate-pulse rounded-lg bg-surface-secondary/80" />
-          <div className="space-y-2.5">
-            <div className="h-3 w-10/12 animate-pulse rounded bg-surface-secondary" />
-            <div className="h-3 w-full animate-pulse rounded bg-surface-secondary" />
-            <div className="h-3 w-3/4 animate-pulse rounded bg-surface-secondary" />
-          </div>
-        </div>
-      </div>
+      <PreparingDocumentGraphic label={label} />
     </div>
   );
 }
@@ -162,36 +188,12 @@ export function WorkspaceRouteSkeleton() {
       <div className="flex min-w-0 flex-1 flex-col bg-surface-page">
         <MobileHeaderSkeleton />
         <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-12">
-          <div className="hidden min-h-0 flex-col border-r border-line-subtle lg:col-span-6 lg:flex">
-            <div className="flex h-11 items-center justify-between border-b border-line-subtle px-4">
-              <div className="h-4 w-48 animate-pulse rounded bg-surface-secondary" />
-              <div className="h-7 w-20 animate-pulse rounded-lg bg-surface-secondary" />
-            </div>
-            <div className="min-h-0 flex-1">
-              <DocumentViewerSkeleton />
-            </div>
+          <div className="hidden min-h-0 flex-col border-r border-line-subtle bg-white lg:col-span-6 lg:flex">
+            <DocumentViewerSkeleton />
           </div>
 
-          <div className="flex min-h-0 flex-col lg:col-span-6">
-            <div className="flex h-11 items-center justify-between border-b border-line-subtle px-4">
-              <div className="flex items-center gap-2">
-                <div className="h-7 w-36 animate-pulse rounded-lg bg-surface-secondary" />
-                <div className="h-7 w-28 animate-pulse rounded-lg bg-surface-secondary" />
-              </div>
-              <div className="h-7 w-20 animate-pulse rounded-lg bg-surface-secondary" />
-            </div>
-
-            <div className="flex flex-1 flex-col items-center justify-center px-6">
-              <div className="w-full max-w-md space-y-4 rounded-3xl border border-line-subtle bg-surface-secondary/50 p-7">
-                <div className="mx-auto h-11 w-11 animate-pulse rounded-full bg-surface-secondary" />
-                <div className="mx-auto h-4 w-52 animate-pulse rounded bg-surface-secondary" />
-                <div className="mx-auto h-3 w-64 animate-pulse rounded bg-surface-secondary" />
-              </div>
-            </div>
-
-            <div className="px-6 pb-4 pt-2">
-              <div className="h-24 w-full animate-pulse rounded-[24px] border border-line-subtle bg-surface-secondary/60" />
-            </div>
+          <div className="flex min-h-0 flex-col bg-white lg:col-span-6">
+            <ChatConversationSkeleton />
           </div>
         </div>
       </div>

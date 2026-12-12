@@ -53,6 +53,8 @@ const PREVIEW_CACHE_TTL_MS = 90_000;
 const MAX_CACHED_PREVIEWS = 20;
 const MAX_CACHED_PDFS = 8;
 const MAX_CACHED_PDF_BYTES = 40 * 1024 * 1024;
+const MAX_CACHED_RAW_DOCS = 10;
+const MAX_CACHED_RAW_BYTES = 24 * 1024 * 1024;
 
 let cachedDocumentList: { data: DocumentListResponse; cachedAt: number } | null = null;
 let inflightDocumentList: Promise<DocumentListResponse> | null = null;
@@ -66,6 +68,10 @@ const inflightPreviews = new Map<string, Promise<DocumentPreviewResponse>>();
 const pdfBinaryCache = new Map<string, Uint8Array>();
 const inflightPdfBinaries = new Map<string, Promise<Uint8Array>>();
 let pdfBinaryCacheTotalBytes = 0;
+
+const rawFileCache = new Map<string, Uint8Array>();
+const inflightRawFiles = new Map<string, Promise<Uint8Array>>();
+let rawFileCacheTotalBytes = 0;
 
 function buildPreviewCacheKey(documentId: string, versionId?: string): string {
   return `${documentId}:${versionId ?? "active"}`;
@@ -119,6 +125,8 @@ export function invalidateDocumentCaches(documentId?: string): void {
     previewCache.clear();
     pdfBinaryCache.clear();
     pdfBinaryCacheTotalBytes = 0;
+    rawFileCache.clear();
+    rawFileCacheTotalBytes = 0;
     return;
   }
   for (const key of previewCache.keys()) {
@@ -130,6 +138,12 @@ export function invalidateDocumentCaches(documentId?: string): void {
     if (key.includes(`/documents/${documentId}/`)) {
       pdfBinaryCacheTotalBytes = Math.max(0, pdfBinaryCacheTotalBytes - buf.byteLength);
       pdfBinaryCache.delete(key);
+    }
+  }
+  for (const [key, buf] of rawFileCache.entries()) {
+    if (key.includes(`/documents/${documentId}/`)) {
+      rawFileCacheTotalBytes = Math.max(0, rawFileCacheTotalBytes - buf.byteLength);
+      rawFileCache.delete(key);
     }
   }
 }
@@ -629,11 +643,73 @@ export async function fetchPdfBinaryCached(contentUrl: string): Promise<Uint8Arr
   return bytes.slice();
 }
 
+export function isPdfBinaryCached(documentId: string, versionId?: string): boolean {
+  if (typeof window === "undefined" || !documentId) return false;
+  const contentUrl = getDocumentInlineContentUrl(documentId, versionId);
+  return pdfBinaryCache.has(contentUrl);
+}
+
 export function prefetchPdfBinary(documentId: string, versionId?: string): void {
   if (typeof window === "undefined" || !documentId) return;
   const contentUrl = getDocumentInlineContentUrl(documentId, versionId);
   if (pdfBinaryCache.has(contentUrl)) return;
   void fetchPdfBinaryCached(contentUrl).catch(() => undefined);
+}
+
+export async function fetchRawDocumentBytes(
+  documentId: string,
+  versionId?: string
+): Promise<Uint8Array> {
+  const endpoint = getDocumentDownloadEndpoint(documentId, versionId);
+  if (typeof window !== "undefined") {
+    const cached = rawFileCache.get(endpoint);
+    if (cached) return cached.slice();
+    const inflight = inflightRawFiles.get(endpoint);
+    if (inflight) {
+      const bytes = await inflight;
+      return bytes.slice();
+    }
+  }
+
+  const req = (async () => {
+    const token = await getAuthToken();
+    const res = await fetch(endpoint, {
+      credentials: "include",
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    });
+    if (!res.ok) {
+      throw new Error(`Unable to fetch document file (${res.status}).`);
+    }
+    const arrayBuffer = await res.arrayBuffer();
+    const bytes = new Uint8Array(arrayBuffer);
+
+    if (typeof window !== "undefined" && bytes.byteLength <= MAX_CACHED_RAW_BYTES / 2) {
+      while (
+        rawFileCache.size >= MAX_CACHED_RAW_DOCS ||
+        rawFileCacheTotalBytes + bytes.byteLength > MAX_CACHED_RAW_BYTES
+      ) {
+        const oldestKey = rawFileCache.keys().next().value;
+        if (!oldestKey) break;
+        const removed = rawFileCache.get(oldestKey);
+        rawFileCache.delete(oldestKey);
+        if (removed) {
+          rawFileCacheTotalBytes = Math.max(0, rawFileCacheTotalBytes - removed.byteLength);
+        }
+      }
+      rawFileCache.set(endpoint, bytes);
+      rawFileCacheTotalBytes += bytes.byteLength;
+    }
+
+    return bytes;
+  })().finally(() => {
+    inflightRawFiles.delete(endpoint);
+  });
+
+  if (typeof window !== "undefined") {
+    inflightRawFiles.set(endpoint, req);
+  }
+  const bytes = await req;
+  return bytes.slice();
 }
 
 export async function getDocumentStatus(documentId: string): Promise<DocumentStatusResponse> {

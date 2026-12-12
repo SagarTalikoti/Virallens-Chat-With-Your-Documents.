@@ -407,7 +407,13 @@ export function AppShell({
   };
 
   return (
-    <div className="min-h-screen bg-surface-shell text-ink-primary lg:flex">
+    <div
+      className={
+        resolvedFullBleed
+          ? "flex h-[100dvh] flex-col overflow-hidden bg-surface-shell text-ink-primary lg:flex-row"
+          : "min-h-screen bg-surface-shell text-ink-primary lg:flex"
+      }
+    >
       {/* Desktop Sidebar */}
       <aside
         className={`hidden shrink-0 flex-col border-r border-line-subtle bg-surface-page transition-all duration-200 lg:flex ${
@@ -492,7 +498,7 @@ export function AppShell({
       </aside>
 
       {/* Mobile Header */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-line-subtle bg-surface-page px-4 lg:hidden">
+      <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between border-b border-line-subtle bg-surface-page px-4 lg:hidden">
         <Link href="/dashboard">
           <ViralLensLogo />
         </Link>
@@ -568,7 +574,7 @@ export function AppShell({
         <main
           className={
             resolvedFullBleed
-              ? "relative min-w-0 flex-1 bg-surface-shell lg:h-screen lg:overflow-hidden"
+              ? "relative min-h-0 min-w-0 flex-1 overflow-hidden bg-surface-shell"
               : resolvedAmbient
                 ? "relative min-w-0 flex-1 vl-dashboard-ambient px-4 py-6 sm:px-6 lg:px-8 lg:py-8"
                 : "relative min-w-0 flex-1 bg-surface-shell px-4 py-6 sm:px-6 lg:px-8 lg:py-8"
@@ -595,7 +601,7 @@ export function AppShell({
               </div>
             </>
           ) : null}
-          <div className={resolvedFullBleed ? "h-full w-full" : "mx-auto max-w-5xl"}>
+          <div className={resolvedFullBleed ? "h-full min-h-0 w-full" : "mx-auto max-w-5xl"}>
             {children}
           </div>
         </main>

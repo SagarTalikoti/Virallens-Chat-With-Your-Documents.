@@ -18,9 +18,13 @@ function isClerkNotFoundError(err: unknown): boolean {
   return status === 404;
 }
 
+const USER_CACHE_TTL_MS = 30_000;
+const USER_CACHE_MAX_SIZE = 500;
+
 export class AuthService {
   private readonly clerkClient: ClerkClient;
   private readonly resolveClerkProfile: ClerkProfileResolver;
+  private readonly userCache = new Map<string, { user: AuthUser; expiresAt: number }>();
 
   constructor(
     private readonly repo: AuthRepository,
@@ -77,10 +81,27 @@ export class AuthService {
       });
   }
 
+  private cacheUser(user: AuthUser): AuthUser {
+    if (this.userCache.size >= USER_CACHE_MAX_SIZE) {
+      const oldest = this.userCache.keys().next().value;
+      if (oldest) this.userCache.delete(oldest);
+    }
+    this.userCache.set(user.id, { user, expiresAt: Date.now() + USER_CACHE_TTL_MS });
+    return user;
+  }
+
   async authenticateClerkUser(userId: string): Promise<AuthUser> {
+    const cached = this.userCache.get(userId);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.user;
+    }
+    if (cached) {
+      this.userCache.delete(userId);
+    }
+
     const existing = await this.repo.findUserById(userId);
     if (existing) {
-      return existing;
+      return this.cacheUser(existing);
     }
 
     const profile = await this.resolveClerkProfile(userId);
@@ -100,22 +121,27 @@ export class AuthService {
         // verify the old Clerk user is actually gone (404) before purging orphaned records.
         const oldClerkUser = await this.resolveClerkProfile(existingByEmail.id);
         if (!oldClerkUser) {
+          this.userCache.delete(existingByEmail.id);
           await this.deletionService.deleteAccountAndData(existingByEmail.id);
         }
       }
     }
 
-    return this.repo.upsertClerkUser(profile);
+    const upserted = await this.repo.upsertClerkUser(profile);
+    return this.cacheUser(upserted);
   }
 
   async syncClerkUser(profile: ClerkUserProfile): Promise<AuthUser> {
-    return this.repo.upsertClerkUser(profile);
+    this.userCache.delete(profile.id);
+    const upserted = await this.repo.upsertClerkUser(profile);
+    return this.cacheUser(upserted);
   }
 
   async deleteUserAccount(
     userId: string,
     options: { skipClerkApiDelete?: boolean } = {}
   ): Promise<DeleteAccountResponse> {
+    this.userCache.delete(userId);
     const deletionSummary = await this.deletionService.deleteAccountAndData(userId);
 
     if (!options.skipClerkApiDelete) {
