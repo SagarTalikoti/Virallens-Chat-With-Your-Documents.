@@ -2,12 +2,22 @@
 
 import type { AuthUser, DeletionJobSummary, DocumentListItem } from "@virallens/shared";
 import { PROCESSING_STAGE_LABELS, type ProcessingStage } from "@virallens/shared";
-import { AlertCircle, ArrowRight, RotateCcw, Upload } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowRight,
+  BarChart2,
+  Code2,
+  FileSpreadsheet,
+  FileText,
+  Image as ImageIcon,
+  RotateCcw,
+  Upload,
+} from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FileTypeBadge } from "@/components/brand-icons";
-import { PreparingDocLottie, UploadDropLottie } from "@/components/lottie-animations";
+import { PreparingDocLottie } from "@/components/lottie-animations";
 import {
   ApiRequestError,
   getDocumentStatus,
@@ -39,6 +49,40 @@ const STAGE_MESSAGES: Record<ProcessingStage, string> = {
   ready: "Opening Chat Workspace...",
   failed: "Processing failed.",
 };
+
+function DocumentStackGraphic({ active = false }: { active?: boolean }) {
+  return (
+    <div
+      className={`relative mx-auto flex h-24 w-32 items-center justify-center transition-transform duration-300 ${
+        active ? "-translate-y-1 scale-105" : ""
+      }`}
+      aria-hidden="true"
+    >
+      {/* Left angled frosted sheet */}
+      <div className="absolute h-14 w-12 -translate-x-3.5 -rotate-12 rounded-xl border border-[#DCE3F5] bg-gradient-to-br from-[#EFF4FF] to-[#E3EAFF] shadow-xs" />
+      {/* Right angled tinted sheet */}
+      <div className="absolute h-14 w-12 translate-x-3.5 rotate-12 rounded-xl border border-[#EAE0FA] bg-gradient-to-br from-[#F7F1FF] to-[#EDE5FF] shadow-xs" />
+      {/* Center primary document card */}
+      <div className="relative flex h-16 w-14 items-center justify-center rounded-2xl border border-[#DDE2F2] bg-white/95 shadow-[0_8px_22px_rgba(67,18,238,0.1)] backdrop-blur-sm">
+        <FileText className="h-6 w-6 text-[#5B52F5]" strokeWidth={1.8} />
+      </div>
+
+      {/* Subtle corner format badges */}
+      <span className="absolute left-3 top-2 flex h-6 w-6 items-center justify-center rounded-lg border border-[#E6EAF5] bg-white/90 text-[#6366F1] shadow-2xs">
+        <FileSpreadsheet className="h-3 w-3" />
+      </span>
+      <span className="absolute right-3 top-2 flex h-6 w-6 items-center justify-center rounded-lg border border-[#E6EAF5] bg-white/90 text-[#4F46E5] shadow-2xs">
+        <Code2 className="h-3 w-3" />
+      </span>
+      <span className="absolute bottom-2 left-3 flex h-6 w-6 items-center justify-center rounded-lg border border-[#E6EAF5] bg-white/90 text-[#0284C7] shadow-2xs">
+        <ImageIcon className="h-3 w-3" />
+      </span>
+      <span className="absolute bottom-2 right-3 flex h-6 w-6 items-center justify-center rounded-lg border border-[#E6EAF5] bg-white/90 text-[#7C3AED] shadow-2xs">
+        <BarChart2 className="h-3 w-3" />
+      </span>
+    </div>
+  );
+}
 
 export function DashboardOverview({
   initialDocuments = [],
@@ -301,14 +345,17 @@ export function DashboardOverview({
   const latestReadyDoc = initialDocuments.find((d) => d.latestVersion.processingStage === "ready");
 
   return (
-    <div className="flex min-h-[calc(100vh-5rem)] flex-col items-center justify-center py-6">
-      <div className="w-full max-w-[740px] space-y-6 animate-vl-fade-up">
+    <div className="flex min-h-[calc(100vh-4.5rem)] flex-col items-center justify-center py-6">
+      <div className="w-full max-w-[760px] space-y-6 animate-vl-fade-up">
         {/* Clean Centered Header */}
         <div className="text-center">
-          <h1 className="text-[28px] font-bold tracking-tight text-ink-primary sm:text-[32px]">
-            Upload &amp; Inspect Documents
+          <h1 className="text-[30px] font-bold tracking-tight text-[#111827] sm:text-[36px]">
+            Upload &amp; Inspect{" "}
+            <span className="bg-gradient-to-r from-[#5B52F5] via-[#6366F1] to-[#7C3AED] bg-clip-text text-transparent">
+              Documents
+            </span>
           </h1>
-          <p className="mt-2 text-sm text-ink-secondary">
+          <p className="mt-2.5 text-sm text-ink-secondary">
             Add any PDF, spreadsheet, presentation, image, or source file to analyze it in the
             workspace.
           </p>
@@ -328,59 +375,64 @@ export function DashboardOverview({
           }}
         />
 
-        {/* Idle Minimal Upload Surface */}
+        {/* Idle Upload Card with Clockwise Thin Border Light */}
         {uploadState.phase === "idle" ? (
-          <div
-            data-testid="home-upload-dropzone"
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragActive(true);
-            }}
-            onDragLeave={() => setDragActive(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setDragActive(false);
-              const file = e.dataTransfer.files?.[0];
-              if (file) {
-                void startUpload(file);
-              }
-            }}
-            onClick={() => fileInputRef.current?.click()}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                fileInputRef.current?.click();
-              }
-            }}
-            className={`cursor-pointer rounded-2xl border border-dashed px-6 py-12 text-center transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
-              dragActive
-                ? "border-brand-primary bg-[#F6F6FF] shadow-[0_14px_40px_rgba(99,91,255,0.12)]"
-                : "border-[#D4D9E6] bg-surface-page shadow-[0_8px_32px_rgba(15,23,42,0.04)] hover:border-brand-primary/50"
-            }`}
-          >
-            <UploadDropLottie active={dragActive} />
-
-            <div className="mt-3">
-              <span
-                data-testid="home-upload-trigger"
-                className="inline-flex items-center gap-2 rounded-xl bg-vl-gradient px-7 py-3 text-sm font-semibold text-white shadow-[0_6px_20px_rgba(99,91,255,0.28)] transition-transform duration-150 hover:scale-[1.01]"
+          <div className="vl-travel-border shadow-[0_22px_56px_rgba(67,18,238,0.09),0_4px_18px_rgba(15,23,42,0.04)]">
+            <div className="rounded-[26.5px] bg-white/95 p-3 backdrop-blur-xl">
+              <div
+                data-testid="home-upload-dropzone"
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragActive(true);
+                }}
+                onDragLeave={() => setDragActive(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragActive(false);
+                  const file = e.dataTransfer.files?.[0];
+                  if (file) {
+                    void startUpload(file);
+                  }
+                }}
+                onClick={() => fileInputRef.current?.click()}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    fileInputRef.current?.click();
+                  }
+                }}
+                className={`cursor-pointer rounded-[20px] border border-dashed px-6 py-11 text-center transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary sm:py-12 ${
+                  dragActive
+                    ? "border-[#5B52F5] bg-[#F5F4FF]/85"
+                    : "border-[#D3D8EA] bg-gradient-to-b from-white via-[#FAFBFD]/90 to-[#F6F7FC]/90 hover:border-[#6366F1]/55"
+                }`}
               >
-                <Upload className="h-4 w-4" aria-hidden="true" />
-                <span>Click or drag here to upload</span>
-              </span>
-            </div>
+                <DocumentStackGraphic active={dragActive} />
 
-            <p className="mt-5 text-xs text-ink-secondary">
-              Supported: PDF, DOCX, XLSX, PPTX, CSV, Markdown, Images, Email &amp; Code · Max 25 MB
-            </p>
+                <div className="mt-4">
+                  <span
+                    data-testid="home-upload-trigger"
+                    className="inline-flex items-center gap-2 rounded-2xl vl-cta-gradient px-7 py-3 text-sm font-semibold text-white ring-1 ring-inset ring-white/25 shadow-[0_10px_28px_rgba(91,82,245,0.34)] transition-transform duration-150 hover:scale-[1.01]"
+                  >
+                    <Upload className="h-4 w-4" aria-hidden="true" />
+                    <span>Click or drag here to upload</span>
+                  </span>
+                </div>
+
+                <p className="mt-5 text-xs text-ink-secondary">
+                  Supported: PDF, DOCX, XLSX, PPTX, CSV, Markdown, Images, Email &amp; Code · Max 25
+                  MB
+                </p>
+              </div>
+            </div>
           </div>
         ) : uploadState.phase === "error" ? (
           /* Clean Error / Retry Card */
           <div
             data-testid="home-upload-error"
-            className="mx-auto max-w-[500px] rounded-2xl border border-red-200 bg-surface-page p-8 text-center shadow-[0_10px_30px_rgba(15,23,42,0.05)] animate-vl-fade-up"
+            className="mx-auto max-w-[500px] rounded-[26px] border border-red-200 bg-white/95 p-8 text-center shadow-[0_12px_34px_rgba(15,23,42,0.06)] backdrop-blur-xl animate-vl-fade-up"
           >
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-status-error">
               <AlertCircle className="h-6 w-6" aria-hidden="true" />
@@ -412,42 +464,44 @@ export function DashboardOverview({
             </div>
           </div>
         ) : (
-          /* Preparing... Animated Lottie State matching video */
-          <div
-            data-testid="home-preparing-state"
-            className="mx-auto max-w-[460px] rounded-2xl border border-line-subtle bg-surface-page px-8 py-12 text-center shadow-[0_12px_36px_rgba(15,23,42,0.05)] animate-vl-fade-up"
-          >
-            <PreparingDocLottie />
+          /* Preparing State with Clockwise Border Light */
+          <div className="mx-auto max-w-[480px] vl-travel-border shadow-[0_18px_46px_rgba(67,18,238,0.1)] animate-vl-fade-up">
+            <div
+              data-testid="home-preparing-state"
+              className="rounded-[26.5px] bg-white/95 px-8 py-12 text-center backdrop-blur-xl"
+            >
+              <PreparingDocLottie />
 
-            <h2 className="mt-3 text-lg font-semibold tracking-tight text-ink-primary">
-              Preparing...
-            </h2>
-            <p className="mt-1 truncate text-xs font-medium text-ink-secondary">
-              {uploadState.filename}
-            </p>
+              <h2 className="mt-3 text-lg font-semibold tracking-tight text-ink-primary">
+                Preparing...
+              </h2>
+              <p className="mt-1 truncate text-xs font-medium text-ink-secondary">
+                {uploadState.filename}
+              </p>
 
-            <div className="mx-auto mt-5 h-1.5 w-full max-w-[260px] overflow-hidden rounded-full bg-surface-secondary">
-              <div
-                className="h-full rounded-full bg-vl-gradient transition-all duration-300"
-                style={{
-                  width:
-                    uploadState.phase === "uploading"
-                      ? `${uploadState.progressPct}%`
-                      : uploadState.stage === "ready"
-                        ? "100%"
-                        : "78%",
-                }}
-              />
+              <div className="mx-auto mt-5 h-1.5 w-full max-w-[260px] overflow-hidden rounded-full bg-surface-secondary">
+                <div
+                  className="h-full rounded-full vl-cta-gradient transition-all duration-300"
+                  style={{
+                    width:
+                      uploadState.phase === "uploading"
+                        ? `${uploadState.progressPct}%`
+                        : uploadState.stage === "ready"
+                          ? "100%"
+                          : "78%",
+                  }}
+                />
+              </div>
+
+              <p className="mt-3 text-xs text-ink-secondary">
+                {uploadState.phase === "uploading"
+                  ? `Uploading (${uploadState.progressPct}%)...`
+                  : uploadState.stage
+                    ? (STAGE_MESSAGES[uploadState.stage] ??
+                      PROCESSING_STAGE_LABELS[uploadState.stage])
+                    : "Preparing workspace..."}
+              </p>
             </div>
-
-            <p className="mt-3 text-xs text-ink-secondary">
-              {uploadState.phase === "uploading"
-                ? `Uploading (${uploadState.progressPct}%)...`
-                : uploadState.stage
-                  ? (STAGE_MESSAGES[uploadState.stage] ??
-                    PROCESSING_STAGE_LABELS[uploadState.stage])
-                  : "Preparing workspace..."}
-            </p>
           </div>
         )}
 
@@ -456,7 +510,7 @@ export function DashboardOverview({
           <div className="flex justify-center">
             <Link
               href={`/workspace?documentId=${encodeURIComponent(latestReadyDoc.id)}`}
-              className="inline-flex items-center gap-2 rounded-full border border-line-subtle bg-surface-page px-4 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:border-brand-primary/40 hover:text-ink-primary"
+              className="inline-flex items-center gap-2 rounded-2xl border border-[#E4E8F5] bg-white/90 px-4 py-2 text-xs font-medium text-ink-primary shadow-[0_6px_20px_rgba(15,23,42,0.05)] backdrop-blur-md transition-all hover:border-[#5B52F5]/45 hover:shadow-[0_8px_24px_rgba(91,82,245,0.12)]"
             >
               <FileTypeBadge
                 formatCategory={latestReadyDoc.latestVersion.formatCategory}
@@ -464,7 +518,7 @@ export function DashboardOverview({
                 size="sm"
               />
               <span className="max-w-[240px] truncate">{latestReadyDoc.title}</span>
-              <ArrowRight className="h-3.5 w-3.5 text-brand-primary" aria-hidden="true" />
+              <ArrowRight className="h-3.5 w-3.5 text-[#5B52F5]" aria-hidden="true" />
             </Link>
           </div>
         ) : null}

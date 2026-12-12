@@ -62,12 +62,14 @@ export function AppShell({
   user,
   children,
   fullBleed = false,
+  ambient = false,
   initialDocuments,
   activeDocumentId,
 }: {
   user: AuthUser;
   children: ReactNode;
   fullBleed?: boolean;
+  ambient?: boolean;
   initialDocuments?: DocumentListItem[];
   activeDocumentId?: string | null;
 }) {
@@ -183,15 +185,21 @@ export function AppShell({
             href={item.href}
             data-testid={`${isMobile ? "mobile" : "desktop"}-nav-${item.key}`}
             title={sidebarCollapsed && !isMobile ? item.label : undefined}
-            className={`group flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
+            className={`group relative flex items-center gap-2.5 overflow-hidden rounded-xl px-3 py-2.5 text-[13px] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
               active
-                ? "bg-brand-tint text-brand-primary font-semibold shadow-xs"
-                : "text-ink-secondary hover:bg-surface-secondary hover:text-ink-primary"
+                ? "border border-[#E2E4F5] bg-gradient-to-r from-[#EEF0FF] via-[#F6F5FF] to-white font-semibold text-[#4312EE] shadow-[0_6px_18px_rgba(93,91,255,0.12)]"
+                : "font-medium text-ink-secondary hover:bg-surface-secondary hover:text-ink-primary"
             } ${sidebarCollapsed && !isMobile ? "justify-center px-2" : ""}`}
           >
+            {active ? (
+              <span
+                className="absolute inset-y-1.5 left-0 w-[3px] rounded-r-full bg-gradient-to-b from-[#4F46E5] to-[#7C3AED]"
+                aria-hidden="true"
+              />
+            ) : null}
             <Icon
               className={`h-4 w-4 shrink-0 ${
-                active ? "text-brand-primary" : "text-ink-secondary group-hover:text-ink-primary"
+                active ? "text-[#4312EE]" : "text-ink-secondary group-hover:text-ink-primary"
               }`}
               aria-hidden="true"
             />
@@ -212,7 +220,7 @@ export function AppShell({
           </span>
           <Link
             href="/dashboard"
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-brand-primary transition-colors hover:bg-brand-tint"
+            className="inline-flex items-center gap-1 rounded-lg border border-[#E7E4FF] bg-[#F5F3FF] px-2 py-0.5 text-[11px] font-semibold text-[#5B45F5] transition-colors hover:bg-[#ECE9FE]"
           >
             <Plus className="h-3 w-3" aria-hidden="true" />
             <span>Upload</span>
@@ -350,12 +358,14 @@ export function AppShell({
         {/* User Footer */}
         <div className="border-t border-line-subtle p-3">
           {!sidebarCollapsed ? (
-            <div className="flex items-center gap-2.5 rounded-xl bg-surface-secondary px-2.5 py-2">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-primary text-xs font-semibold text-white">
+            <div className="flex items-center gap-2.5 rounded-2xl border border-[#EAEDF6] bg-[#FAFBFD] px-2.5 py-2.5 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#6366F1] to-[#4312EE] text-xs font-semibold text-white shadow-xs">
                 {initials}
               </div>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-semibold text-ink-primary">{user.name}</p>
+                <p className="truncate text-xs font-bold tracking-tight text-ink-primary">
+                  {user.name}
+                </p>
                 <p className="truncate text-[11px] text-ink-secondary">{user.email}</p>
               </div>
               <button
@@ -365,7 +375,7 @@ export function AppShell({
                 data-testid="sign-out-btn"
                 title="Sign out"
                 aria-label="Sign out"
-                className="rounded-lg p-1.5 text-ink-secondary transition-colors hover:bg-surface-page hover:text-ink-primary disabled:opacity-50"
+                className="rounded-lg p-1.5 text-ink-secondary transition-colors hover:bg-white hover:text-ink-primary disabled:opacity-50"
               >
                 <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -463,7 +473,9 @@ export function AppShell({
         className={
           fullBleed
             ? "min-w-0 flex-1 bg-surface-shell lg:h-screen lg:overflow-hidden"
-            : "min-w-0 flex-1 bg-surface-shell px-4 py-6 sm:px-6 lg:px-8 lg:py-8"
+            : ambient
+              ? "min-w-0 flex-1 vl-dashboard-ambient px-4 py-6 sm:px-6 lg:px-8 lg:py-8"
+              : "min-w-0 flex-1 bg-surface-shell px-4 py-6 sm:px-6 lg:px-8 lg:py-8"
         }
       >
         <div className={fullBleed ? "h-full w-full" : "mx-auto max-w-5xl"}>{children}</div>

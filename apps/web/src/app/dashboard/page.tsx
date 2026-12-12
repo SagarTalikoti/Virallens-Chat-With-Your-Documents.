@@ -32,7 +32,7 @@ export default async function DashboardPage() {
   ]);
 
   return (
-    <AppShell user={user} initialDocuments={initialDocuments}>
+    <AppShell user={user} ambient initialDocuments={initialDocuments}>
       <DashboardOverview
         user={user}
         initialDocuments={initialDocuments}
