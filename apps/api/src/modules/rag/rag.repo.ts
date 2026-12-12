@@ -36,6 +36,7 @@ interface CitationDbRow {
   chunk_id: string;
   document_id: string;
   document_title: string;
+  original_filename: string;
   version_id: string;
   version_number: number;
   citation_number: number;
@@ -247,6 +248,7 @@ export class RagRepository {
            c.chunk_id,
            c.document_id,
            d.title AS document_title,
+           d.original_filename,
            c.version_id,
            dv.version_number,
            c.citation_number,
@@ -271,6 +273,7 @@ export class RagRepository {
           chunkId: row.chunk_id,
           documentId: row.document_id,
           documentTitle: row.document_title,
+          originalFilename: row.original_filename,
           versionId: row.version_id,
           versionNumber: row.version_number,
           pageNumber: row.page_number,

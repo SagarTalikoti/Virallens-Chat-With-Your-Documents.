@@ -14,7 +14,8 @@ function makeChunk(overrides: Partial<RetrievedEvidenceChunk> = {}): RetrievedEv
   return {
     chunkId: "00000000-0000-4000-8000-000000000111",
     documentId: "00000000-0000-4000-8000-000000000011",
-    documentTitle: "Security Policy.pdf",
+    documentTitle: "Security Policy",
+    originalFilename: "Security_Policy.pdf",
     versionId: "00000000-0000-4000-8000-000000000211",
     versionNumber: 2,
     chunkIndex: 0,
@@ -160,6 +161,7 @@ describe("RAG security, citation verification, and failure guards (Stage 12)", (
     expect(out.insufficientEvidence).toBe(false);
     expect(out.citations).toHaveLength(1);
     expect(out.citations[0]?.chunkId).toBe(poisonedChunk.chunkId);
+    expect(out.citations[0]?.originalFilename).toBe("Security_Policy.pdf");
     expect(out.citations[0]?.pageNumber).toBe(4);
     expect(out.answer).toContain("[1]");
     expect(out.answer).not.toContain("[E42]");

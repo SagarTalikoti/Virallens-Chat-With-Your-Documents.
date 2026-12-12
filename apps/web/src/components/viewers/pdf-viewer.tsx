@@ -7,6 +7,7 @@ import { ChevronLeft, ChevronRight, PanelLeft, ZoomIn, ZoomOut } from "lucide-re
 import type * as PdfJsModule from "pdfjs-dist";
 import { getAuthToken, fetchPdfBinaryCached } from "@/lib/api-client";
 import { DocumentViewerSkeleton } from "@/components/page-skeletons";
+import { computePdfHighlightRects, type PdfHighlightRectPct } from "./text-highlight";
 
 let cachedPdfjsPromise: Promise<typeof PdfJsModule> | null = null;
 function getPdfJsModule(): Promise<typeof PdfJsModule> {
@@ -24,6 +25,7 @@ export interface PdfViewerProps {
   documentTitle: string;
   targetPage: number;
   highlightExcerpt?: string | null;
+  navigationTrigger?: number;
   units: readonly DocumentExtractedUnit[];
   onLoadingStateChange?: (loading: boolean) => void;
 }
@@ -176,6 +178,7 @@ function PdfPageCanvas({
   defaultHeight,
   documentTitle,
   eager,
+  highlightExcerpt,
   registerPageElement,
   onPageRendered,
 }: {
@@ -187,6 +190,7 @@ function PdfPageCanvas({
   defaultHeight: number;
   documentTitle: string;
   eager: boolean;
+  highlightExcerpt?: string | null;
   registerPageElement: (pageNum: number, el: HTMLDivElement | null) => void;
   onPageRendered: (pageNum: number) => void;
 }) {
@@ -197,6 +201,7 @@ function PdfPageCanvas({
   const [hasPaintedOnce, setHasPaintedOnce] = useState(false);
   const [pageError, setPageError] = useState<string | null>(null);
   const [shouldRender, setShouldRender] = useState(eager);
+  const [highlightRects, setHighlightRects] = useState<PdfHighlightRectPct[]>([]);
   const [pageDims, setPageDims] = useState<{ width: number; height: number }>({
     width: defaultWidth,
     height: defaultHeight,
@@ -312,6 +317,70 @@ function PdfPageCanvas({
     };
   }, [shouldRender, pdfDoc, pageNumber, committedScale, hasPaintedOnce, onPageRendered]);
 
+  useEffect(() => {
+    const excerpt = highlightExcerpt?.trim() ?? "";
+    if (!shouldRender || excerpt.length < 4) {
+      setHighlightRects([]);
+      return;
+    }
+
+    let cancelled = false;
+    async function computeHighlights() {
+      try {
+        const page = await pdfDoc.getPage(pageNumber);
+        if (cancelled) return;
+        const baseViewport = page.getViewport({ scale: 1 });
+        const textContent = await page.getTextContent();
+        if (cancelled) return;
+
+        const items = textContent.items.flatMap((item) => {
+          if (
+            typeof item !== "object" ||
+            item === null ||
+            !("str" in item) ||
+            typeof (item as { str?: unknown }).str !== "string" ||
+            !("transform" in item) ||
+            !Array.isArray((item as { transform?: unknown }).transform)
+          ) {
+            return [];
+          }
+          const raw = item as {
+            str: string;
+            transform: number[];
+            width?: number;
+            height?: number;
+          };
+          return [
+            {
+              str: raw.str,
+              transform: raw.transform,
+              width: typeof raw.width === "number" ? raw.width : 0,
+              height: typeof raw.height === "number" ? raw.height : 0,
+            },
+          ];
+        });
+
+        const rects = computePdfHighlightRects(
+          items,
+          baseViewport.width,
+          baseViewport.height,
+          (x, y) => baseViewport.convertToViewportPoint(x, y) as [number, number],
+          excerpt
+        );
+        if (!cancelled) {
+          setHighlightRects(rects);
+        }
+      } catch {
+        if (!cancelled) setHighlightRects([]);
+      }
+    }
+
+    void computeHighlights();
+    return () => {
+      cancelled = true;
+    };
+  }, [shouldRender, pdfDoc, pageNumber, highlightExcerpt]);
+
   const displayWidth = Math.max(120, Math.round(pageDims.width * visualScale));
   const displayHeight = Math.max(160, Math.round(pageDims.height * visualScale));
 
@@ -342,13 +411,32 @@ function PdfPageCanvas({
       {pageError ? (
         <div className="p-4 text-xs text-status-error">{pageError}</div>
       ) : (
-        <canvas
-          ref={canvasRef}
-          aria-label={`${documentTitle} page ${pageNumber}`}
-          className={`block h-full w-full transition-opacity duration-150 ${
-            hasPaintedOnce ? "opacity-100" : "opacity-0"
-          }`}
-        />
+        <>
+          <canvas
+            ref={canvasRef}
+            aria-label={`${documentTitle} page ${pageNumber}`}
+            className={`block h-full w-full transition-opacity duration-150 ${
+              hasPaintedOnce ? "opacity-100" : "opacity-0"
+            }`}
+          />
+          {highlightRects.length > 0 ? (
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+              {highlightRects.map((rect, idx) => (
+                <div
+                  key={idx}
+                  data-testid="pdf-highlight-box"
+                  style={{
+                    left: `${rect.leftPct}%`,
+                    top: `${rect.topPct}%`,
+                    width: `${rect.widthPct}%`,
+                    height: `${rect.heightPct}%`,
+                  }}
+                  className="absolute rounded-[2px] bg-[#5B21F6]/20 ring-1 ring-[#5B21F6]/40"
+                />
+              ))}
+            </div>
+          ) : null}
+        </>
       )}
     </div>
   );
@@ -358,6 +446,8 @@ export function PdfViewer({
   contentUrl,
   documentTitle,
   targetPage,
+  highlightExcerpt,
+  navigationTrigger = 0,
   units,
   onLoadingStateChange,
 }: PdfViewerProps) {
@@ -547,12 +637,14 @@ export function PdfViewer({
   const navigateToPage = useCallback(
     (nextPage: number, smooth = true) => {
       const clamped = Math.min(Math.max(1, nextPage), Math.max(1, numPages));
+      const jumpDistance = Math.abs(clamped - pageNumberRef.current);
       setPageNumber(clamped);
       const targetEl = pageElementsRef.current.get(clamped);
       if (targetEl) {
-        programmaticScrollLockUntil.current = Date.now() + 650;
+        const useSmooth = smooth && jumpDistance > 0 && jumpDistance <= 2;
+        programmaticScrollLockUntil.current = Date.now() + (useSmooth ? 900 : 350);
         targetEl.scrollIntoView({
-          behavior: smooth ? "smooth" : "auto",
+          behavior: useSmooth ? "smooth" : "auto",
           block: "start",
         });
       }
@@ -566,8 +658,8 @@ export function PdfViewer({
       setPageNumber(Math.max(1, targetPage));
       return;
     }
-    navigateToPage(targetPage, true);
-  }, [targetPage, contentUrl, pdfDoc, navigateToPage]);
+    navigateToPage(targetPage, false);
+  }, [targetPage, navigationTrigger, contentUrl, pdfDoc, navigateToPage]);
 
   // Measure viewer container width cleanly for crisp Auto Fit scaling
   useEffect(() => {
@@ -903,6 +995,7 @@ export function PdfViewer({
                   defaultHeight={basePageSize.height}
                   documentTitle={documentTitle}
                   eager={Math.abs(p - pageNumber) <= 1}
+                  highlightExcerpt={p === targetPage ? highlightExcerpt : null}
                   registerPageElement={registerPageElement}
                   onPageRendered={handlePageRendered}
                 />

@@ -22,6 +22,7 @@ export interface RawHybridCandidate {
   chunkId: string;
   documentId: string;
   documentTitle: string;
+  originalFilename?: string;
   versionId: string;
   versionNumber: number;
   chunkIndex: number;

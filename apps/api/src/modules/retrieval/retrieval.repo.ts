@@ -20,6 +20,7 @@ interface HybridDbRow {
   chunk_id: string;
   document_id: string;
   document_title: string;
+  original_filename: string;
   version_id: string;
   version_number: number;
   chunk_index: number;
@@ -210,6 +211,7 @@ export class RetrievalRepository {
           dc.id AS chunk_id,
           dc.document_id,
           d.title AS document_title,
+          d.original_filename,
           dc.version_id,
           dv.version_number,
           dc.chunk_index,
@@ -257,6 +259,7 @@ export class RetrievalRepository {
         chunkId: r.chunk_id,
         documentId: r.document_id,
         documentTitle: r.document_title,
+        originalFilename: r.original_filename,
         versionId: r.version_id,
         versionNumber: r.version_number,
         chunkIndex: r.chunk_index,

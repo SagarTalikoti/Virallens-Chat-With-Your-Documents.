@@ -191,6 +191,9 @@ export class RagService {
         chunkId: matchedChunk.chunkId,
         documentId: matchedChunk.documentId,
         documentTitle: matchedChunk.documentTitle,
+        ...(matchedChunk.originalFilename
+          ? { originalFilename: matchedChunk.originalFilename }
+          : {}),
         versionId: matchedChunk.versionId,
         versionNumber: matchedChunk.versionNumber,
         pageNumber: matchedChunk.pageNumber,

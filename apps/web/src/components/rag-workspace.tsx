@@ -66,7 +66,9 @@ export interface RagWorkspaceProps {
 }
 
 interface UiCitationTarget {
+  citationId?: string;
   citationNumber: number;
+  chunkId?: string;
   documentId: string;
   versionId: string;
   versionNumber: number;
@@ -136,6 +138,7 @@ export function RagWorkspace({
 
   const [activeCitation, setActiveCitation] = useState<UiCitationTarget | null>(null);
   const [citationLoading, setCitationLoading] = useState<boolean>(false);
+  const [citationNavTrigger, setCitationNavTrigger] = useState<number>(0);
 
   const handlePdfLoadingChange = useCallback((loading: boolean) => {
     setPdfLoading(loading);
@@ -502,7 +505,9 @@ export function RagWorkspace({
     opts: { switchToViewerOnMobile?: boolean } = {}
   ) {
     const fallbackTarget: UiCitationTarget = {
+      citationId: cite.citationId,
       citationNumber: cite.citationNumber,
+      chunkId: cite.chunkId,
       documentId: cite.documentId,
       versionId: cite.versionId,
       versionNumber: cite.versionNumber,
@@ -532,7 +537,9 @@ export function RagWorkspace({
       if (cite.citationId) {
         const verified: VerifiedCitationDetail = await getVerifiedCitationDetail(cite.citationId);
         verifiedTarget = {
+          citationId: verified.citationId,
           citationNumber: verified.citationNumber,
+          chunkId: verified.chunkId,
           documentId: verified.documentId,
           versionId: verified.versionId,
           versionNumber: verified.versionNumber,
@@ -551,6 +558,7 @@ export function RagWorkspace({
       }
 
       setActiveCitation(verifiedTarget);
+      setCitationNavTrigger((n) => n + 1);
       setSelectedDocId(verifiedTarget.documentId);
       if (opts.switchToViewerOnMobile !== false) {
         setMobileTab("viewer");
@@ -668,7 +676,9 @@ export function RagWorkspace({
       const firstCite = res.citations[0];
       if (firstCite) {
         setActiveCitation({
+          citationId: firstCite.citationId,
           citationNumber: firstCite.citationNumber,
+          chunkId: firstCite.chunkId,
           documentId: firstCite.documentId,
           versionId: firstCite.versionId,
           versionNumber: firstCite.versionNumber,
@@ -682,6 +692,7 @@ export function RagWorkspace({
           isDeletedDocument: false,
           versionStatusNote: null,
         });
+        setCitationNavTrigger((n) => n + 1);
         if (firstCite.documentId !== selectedDocId) {
           setSelectedDocId(firstCite.documentId);
         }
@@ -728,6 +739,13 @@ export function RagWorkspace({
   const effectiveTargetLocation =
     activeCitation && preview && activeCitation.documentId === preview.documentId
       ? activeCitation.sourceLocation
+      : null;
+  const effectiveHighlightExcerpt =
+    activeCitation &&
+    preview &&
+    activeCitation.documentId === preview.documentId &&
+    activeCitation.versionId === preview.versionId
+      ? activeCitation.excerpt
       : null;
 
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
@@ -924,7 +942,8 @@ export function RagWorkspace({
                   contentUrl={getDocumentInlineContentUrl(preview.documentId, preview.versionId)}
                   documentTitle={preview.title}
                   targetPage={effectiveTargetPage}
-                  highlightExcerpt={null}
+                  highlightExcerpt={effectiveHighlightExcerpt}
+                  navigationTrigger={citationNavTrigger}
                   units={preview.units}
                   onLoadingStateChange={handlePdfLoadingChange}
                 />
@@ -934,7 +953,7 @@ export function RagWorkspace({
                   preview={preview}
                   contentUrl={getDocumentInlineContentUrl(preview.documentId, preview.versionId)}
                   targetLocation={effectiveTargetLocation}
-                  highlightExcerpt={null}
+                  highlightExcerpt={effectiveHighlightExcerpt}
                 />
               )
             ) : optimisticPdfVersionId && selectedDocMeta ? (
@@ -1268,6 +1287,69 @@ export function RagWorkspace({
                             }
                           />
                         )}
+
+                        {!msg.insufficientEvidence && msg.citations.length > 0
+                          ? (() => {
+                              const seenSources = new Set<string>();
+                              const uniqueCitations = msg.citations.filter((cite) => {
+                                const key = `${cite.documentId}:${cite.versionId}:${cite.pageNumber}:${cite.sourceLabel}`;
+                                if (seenSources.has(key)) return false;
+                                seenSources.add(key);
+                                return true;
+                              });
+                              return (
+                                <div data-testid={`message-sources-${msg.id}`} className="pt-1">
+                                  <p className="text-[11px] font-semibold text-[#475467]">
+                                    Sources
+                                  </p>
+                                  <div className="mt-1 flex flex-col items-start gap-1">
+                                    {uniqueCitations.map((cite) => {
+                                      const filename =
+                                        cite.originalFilename ??
+                                        documents.find((d) => d.id === cite.documentId)
+                                          ?.originalFilename ??
+                                        cite.documentTitle;
+                                      const locationText =
+                                        cite.sourceLocation.kind === "page"
+                                          ? `Page ${cite.pageNumber}`
+                                          : cite.sourceLabel || `Page ${cite.pageNumber}`;
+                                      const isActive =
+                                        activeCitation !== null &&
+                                        ((cite.citationId &&
+                                          activeCitation.citationId === cite.citationId) ||
+                                          (activeCitation.chunkId === cite.chunkId &&
+                                            activeCitation.pageNumber === cite.pageNumber));
+                                      return (
+                                        <button
+                                          key={cite.citationId ?? cite.chunkId}
+                                          type="button"
+                                          data-testid={`inline-citation-${cite.citationNumber}`}
+                                          onClick={() => void handleCitationClick(cite)}
+                                          className={`inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left text-xs font-medium transition-colors ${
+                                            isActive
+                                              ? "border-[#5B21F6]/40 bg-[#F3EFFF] text-[#4C1D95]"
+                                              : "border-line-subtle bg-white text-[#334155] hover:border-[#5B21F6]/30 hover:bg-[#F8F5FF] hover:text-[#4C1D95]"
+                                          }`}
+                                        >
+                                          <FileText
+                                            className={`h-3.5 w-3.5 shrink-0 ${
+                                              isActive ? "text-[#5B21F6]" : "text-[#64748B]"
+                                            }`}
+                                            aria-hidden="true"
+                                          />
+                                          <span className="truncate">{filename}</span>
+                                          <span className="shrink-0 text-[#94A3B8]">·</span>
+                                          <span className="shrink-0 whitespace-nowrap">
+                                            {locationText}
+                                          </span>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              );
+                            })()
+                          : null}
 
                         {!msg.insufficientEvidence ? (
                           <div className="flex items-center gap-2 pt-0.5 text-xs text-ink-secondary">

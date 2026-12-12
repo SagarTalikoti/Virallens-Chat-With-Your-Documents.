@@ -1,7 +1,7 @@
 import { currentUser } from "@clerk/nextjs/server";
-import { ArrowRight, CloudUpload, FileText, Lock, Sparkles, Zap } from "lucide-react";
+import { ArrowRight, CloudUpload, FileText, Lock, Zap } from "lucide-react";
 import Link from "next/link";
-import { ViralLensLogo } from "@/components/brand-icons";
+import { ViralLensLogo, ViralLensRoundMark } from "@/components/brand-icons";
 
 interface FloatingDocBadgeProps {
   label: string;
@@ -180,10 +180,18 @@ export default async function HomePage() {
             floatDelay="1.35s"
           />
 
-          {/* AI Document Assistant Pill */}
-          <div className="inline-flex items-center gap-2 rounded-full border border-[#E7DEFF] bg-[#F5F0FF] px-4 py-1.5 text-[13px] font-semibold text-[#5B21F6] shadow-[0_2px_10px_rgba(91,33,246,0.08)] animate-vl-fade-up">
-            <Sparkles className="h-3.5 w-3.5 text-[#6D28D9]" aria-hidden="true" />
-            <span>AI Document Assistant</span>
+          {/* Branded Shining Workspace Badge */}
+          <div className="vl-shining-pill-rim inline-flex shadow-[0_8px_24px_rgba(91,33,246,0.14),0_2px_6px_rgba(15,23,42,0.04)] animate-vl-fade-up">
+            <div className="relative inline-flex items-center gap-2 overflow-hidden rounded-full bg-gradient-to-b from-white via-[#FAF8FF] to-[#F3EEFF] px-4 py-1.5 text-[13px] font-semibold tracking-[-0.01em] text-[#1E1B4B] ring-1 ring-inset ring-white/90">
+              <span
+                aria-hidden="true"
+                className="vl-pill-sheen-beam pointer-events-none absolute inset-y-0 left-0 w-1/2 opacity-75"
+              />
+              <ViralLensRoundMark size={16} className="relative z-10" />
+              <span className="relative z-10 bg-gradient-to-r from-[#1E1B4B] via-[#4C1D95] to-[#5B21F6] bg-clip-text text-transparent">
+                Source-Verified Workspace
+              </span>
+            </div>
           </div>
 
           {/* Hero Title */}

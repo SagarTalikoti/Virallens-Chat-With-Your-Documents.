@@ -43,6 +43,7 @@ export function mergeAndDeduplicateCandidates(
       chunkId: c.chunkId,
       documentId: c.documentId,
       documentTitle: c.documentTitle,
+      ...(c.originalFilename ? { originalFilename: c.originalFilename } : {}),
       versionId: c.versionId,
       versionNumber: c.versionNumber,
       chunkIndex: c.chunkIndex,
