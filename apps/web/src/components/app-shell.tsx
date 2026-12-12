@@ -175,8 +175,14 @@ export function AppShell({
     try {
       await deleteDocument(docId);
       setRecentDocs((prev) => prev.filter((d) => d.id !== docId));
+      setSelectedRecentDocId((prev) => (prev === docId ? null : prev));
       setOpenMenuDocId(null);
-      if (activeDocumentId === docId) {
+      setMobileOpen(false);
+      window.dispatchEvent(
+        new CustomEvent("virallens:documents-updated", { detail: { deletedId: docId } })
+      );
+      if (pathname !== "/dashboard") {
+        setNavigatingTarget("/dashboard");
         router.push("/dashboard");
       }
       router.refresh();

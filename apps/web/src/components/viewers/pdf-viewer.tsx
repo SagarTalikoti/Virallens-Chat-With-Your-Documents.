@@ -7,10 +7,8 @@ import {
   AlertTriangle,
   ChevronLeft,
   ChevronRight,
-  GalleryVertical,
   Loader2,
   PanelLeft,
-  Square,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -37,14 +35,11 @@ export interface PdfViewerProps {
   units: readonly DocumentExtractedUnit[];
 }
 
-type PdfViewMode = "vertical" | "slide";
-
 function PdfPageCanvas({
   pdfDoc,
   pageNumber,
   scale,
   documentTitle,
-  isSlideMode,
   eager,
   registerPageElement,
   onPageRendered,
@@ -54,7 +49,6 @@ function PdfPageCanvas({
   pageNumber: number;
   scale: number;
   documentTitle: string;
-  isSlideMode: boolean;
   eager: boolean;
   registerPageElement: (pageNum: number, el: HTMLDivElement | null) => void;
   onPageRendered: (pageNum: number) => void;
@@ -64,7 +58,7 @@ function PdfPageCanvas({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [rendering, setRendering] = useState(true);
   const [pageError, setPageError] = useState<string | null>(null);
-  const [shouldRender, setShouldRender] = useState(isSlideMode || eager);
+  const [shouldRender, setShouldRender] = useState(eager);
 
   const setRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -75,7 +69,7 @@ function PdfPageCanvas({
   );
 
   useEffect(() => {
-    if (isSlideMode || eager) {
+    if (eager) {
       setShouldRender(true);
       return;
     }
@@ -95,7 +89,7 @@ function PdfPageCanvas({
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [isSlideMode, eager]);
+  }, [eager]);
 
   useEffect(() => {
     if (!shouldRender) return;
@@ -170,9 +164,7 @@ function PdfPageCanvas({
       ref={setRef}
       data-page-number={pageNumber}
       data-testid={`pdf-page-container-${pageNumber}`}
-      className={`relative mx-auto w-fit rounded-lg border border-line-subtle/90 bg-surface-page shadow-[0_3px_14px_rgba(15,23,42,0.07)] ${
-        isSlideMode ? "" : "scroll-mt-4"
-      }`}
+      className="relative mx-auto w-fit scroll-mt-4 rounded-lg border border-line-subtle/90 bg-surface-page shadow-[0_3px_14px_rgba(15,23,42,0.07)]"
     >
       {rendering ? (
         <div className="flex min-h-[380px] w-full min-w-[260px] flex-col justify-between bg-white p-6 sm:min-w-[440px]">
@@ -212,7 +204,6 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
   const pageNumberRef = useRef<number>(pageNumber);
   pageNumberRef.current = pageNumber;
   const [numPages, setNumPages] = useState<number>(1);
-  const [viewMode, setViewMode] = useState<PdfViewMode>("vertical");
   const [showPageRail, setShowPageRail] = useState<boolean>(false);
   const [fitMode, setFitMode] = useState<"auto" | "manual">("auto");
   const [manualZoom, setManualZoom] = useState<number>(1.0);
@@ -227,7 +218,6 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
   const [renderedPages, setRenderedPages] = useState<Set<number>>(() => new Set());
   const [textLayerByPage, setTextLayerByPage] = useState<Record<number, boolean>>({});
   const [pdfError, setPdfError] = useState<string | null>(null);
-  const [showExtractedPanel, setShowExtractedPanel] = useState<boolean>(false);
 
   const effectiveScale = fitMode === "auto" ? autoFitScale : manualZoom;
 
@@ -258,18 +248,16 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
     (nextPage: number, smooth = true) => {
       const clamped = Math.min(Math.max(1, nextPage), Math.max(1, numPages));
       setPageNumber(clamped);
-      if (viewMode === "vertical") {
-        const targetEl = pageElementsRef.current.get(clamped);
-        if (targetEl) {
-          programmaticScrollLockUntil.current = Date.now() + 650;
-          targetEl.scrollIntoView({
-            behavior: smooth ? "smooth" : "auto",
-            block: "start",
-          });
-        }
+      const targetEl = pageElementsRef.current.get(clamped);
+      if (targetEl) {
+        programmaticScrollLockUntil.current = Date.now() + 650;
+        targetEl.scrollIntoView({
+          behavior: smooth ? "smooth" : "auto",
+          block: "start",
+        });
       }
     },
-    [numPages, viewMode]
+    [numPages]
   );
 
   // Sync page when a citation/target page changes
@@ -397,7 +385,7 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
 
   // Track visible page dynamically while scrolling vertically
   useEffect(() => {
-    if (viewMode !== "vertical" || !pdfDoc || numPages <= 1) return;
+    if (!pdfDoc || numPages <= 1) return;
     const container = scrollContainerRef.current;
     if (!container || typeof IntersectionObserver === "undefined") return;
 
@@ -434,7 +422,7 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
     }
 
     return () => observer.disconnect();
-  }, [viewMode, pdfDoc, numPages, renderedPages.size]);
+  }, [pdfDoc, numPages, renderedPages.size]);
 
   const currentPageUnit =
     units.find(
@@ -450,138 +438,91 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
 
   return (
     <div className="flex h-full flex-col bg-surface-shell">
-      {/* Compact Single-Row PDF Toolbar */}
-      <div className="flex items-center justify-between gap-2 overflow-x-auto border-b border-line-subtle bg-surface-page px-3 py-1.5">
-        <div className="flex shrink-0 items-center gap-1">
+      {/* Compact Clean Single-Row PDF Toolbar */}
+      <div className="flex items-center justify-between gap-2 overflow-x-auto border-b border-line-subtle bg-surface-page px-3.5 py-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           {numPages > 1 ? (
             <button
               type="button"
               onClick={() => setShowPageRail((v) => !v)}
               aria-label="Toggle page sidebar"
               title="Toggle page list"
-              className={`rounded-lg border p-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
+              className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
                 showPageRail
-                  ? "border-brand-primary bg-brand-tint text-brand-primary"
+                  ? "border-brand-primary/40 bg-brand-tint text-brand-primary"
                   : "border-line-subtle text-ink-secondary hover:bg-surface-secondary hover:text-ink-primary"
               }`}
             >
-              <PanelLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              <PanelLeft className="h-3.5 w-3.5" strokeWidth={1.85} aria-hidden="true" />
             </button>
           ) : null}
 
-          <button
-            type="button"
-            onClick={() => navigateToPage(pageNumber - 1)}
-            disabled={pageNumber <= 1 || loadingDoc}
-            aria-label="Previous PDF page"
-            className="rounded-lg border border-line-subtle p-1 text-ink-primary transition-colors hover:bg-surface-secondary disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
-          >
-            <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-          <span
-            data-testid="pdf-page-indicator"
-            data-ready={isCurrentPageReady ? "true" : "false"}
-            className="px-1.5 text-[11px] font-medium whitespace-nowrap text-ink-primary tabular-nums"
-          >
-            {pageNumber} / {numPages}
-          </span>
-          <button
-            type="button"
-            onClick={() => navigateToPage(pageNumber + 1)}
-            disabled={pageNumber >= numPages || loadingDoc}
-            aria-label="Next PDF page"
-            className="rounded-lg border border-line-subtle p-1 text-ink-primary transition-colors hover:bg-surface-secondary disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
-          >
-            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-
-          {/* Vertical Scroll + Single Slide Mode Toggle */}
-          <div
-            role="group"
-            aria-label="PDF view mode"
-            className="ml-1 inline-flex items-center rounded-lg border border-line-subtle bg-surface-secondary p-0.5"
-          >
+          <div className="inline-flex items-center rounded-lg border border-line-subtle bg-surface-secondary/50 p-0.5">
             <button
               type="button"
-              onClick={() => setViewMode("vertical")}
-              aria-pressed={viewMode === "vertical"}
-              title="Continuous vertical scroll"
-              data-testid="pdf-mode-vertical"
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-all ${
-                viewMode === "vertical"
-                  ? "bg-white text-brand-primary shadow-2xs"
-                  : "text-ink-secondary hover:text-ink-primary"
-              }`}
+              onClick={() => navigateToPage(pageNumber - 1)}
+              disabled={pageNumber <= 1 || loadingDoc}
+              aria-label="Previous PDF page"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-ink-primary transition-colors hover:bg-white disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
             >
-              <GalleryVertical className="h-3 w-3" aria-hidden="true" />
-              <span>Vertical</span>
+              <ChevronLeft className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden="true" />
             </button>
+            <span
+              data-testid="pdf-page-indicator"
+              data-ready={isCurrentPageReady ? "true" : "false"}
+              className="px-2 text-[11px] font-semibold whitespace-nowrap text-ink-primary tabular-nums"
+            >
+              {pageNumber} / {numPages}
+            </span>
             <button
               type="button"
-              onClick={() => setViewMode("slide")}
-              aria-pressed={viewMode === "slide"}
-              title="Single-page slide view"
-              data-testid="pdf-mode-slide"
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-all ${
-                viewMode === "slide"
-                  ? "bg-white text-brand-primary shadow-2xs"
-                  : "text-ink-secondary hover:text-ink-primary"
-              }`}
+              onClick={() => navigateToPage(pageNumber + 1)}
+              disabled={pageNumber >= numPages || loadingDoc}
+              aria-label="Next PDF page"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-ink-primary transition-colors hover:bg-white disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
             >
-              <Square className="h-3 w-3" aria-hidden="true" />
-              <span>Slide</span>
+              <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden="true" />
             </button>
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setShowExtractedPanel((v) => !v)}
-            className={`rounded-lg border px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
-              showExtractedPanel
-                ? "border-brand-primary bg-brand-tint text-brand-primary"
-                : "border-line-subtle bg-surface-page text-ink-secondary hover:bg-surface-secondary hover:text-ink-primary"
-            }`}
-          >
-            {showExtractedPanel ? "Hide Text" : "Text"}
-          </button>
+        <div className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-line-subtle bg-surface-secondary/50 p-0.5">
           <button
             type="button"
             onClick={() => {
               setFitMode("manual");
-              setManualZoom(Math.max(0.6, Number((effectiveScale - 0.15).toFixed(2))));
+              setManualZoom(Math.max(0.5, Number((effectiveScale - 0.15).toFixed(2))));
             }}
             aria-label="Zoom out"
-            className="rounded-lg border border-line-subtle p-1 text-ink-primary transition-colors hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-ink-primary transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
           >
-            <ZoomOut className="h-3.5 w-3.5" aria-hidden="true" />
+            <ZoomOut className="h-3.5 w-3.5" strokeWidth={1.85} aria-hidden="true" />
           </button>
           <button
             type="button"
             onClick={() => setFitMode("auto")}
             title="Reset to Auto Fit width"
             data-testid="pdf-zoom-indicator"
-            className={`rounded-lg border px-2 py-1 text-[11px] font-medium whitespace-nowrap tabular-nums transition-colors ${
+            className={`rounded-md px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap tabular-nums transition-colors ${
               fitMode === "auto"
-                ? "border-brand-primary/30 bg-brand-tint/70 text-brand-primary"
-                : "border-line-subtle bg-surface-page text-ink-secondary hover:text-ink-primary"
+                ? "bg-white text-brand-primary shadow-2xs"
+                : "text-ink-secondary hover:text-ink-primary"
             }`}
           >
             {fitMode === "auto"
-              ? `Fit (${Math.round(effectiveScale * 100)}%)`
+              ? `Fit ${Math.round(effectiveScale * 100)}%`
               : `${Math.round(effectiveScale * 100)}%`}
           </button>
           <button
             type="button"
             onClick={() => {
               setFitMode("manual");
-              setManualZoom(Math.min(2.2, Number((effectiveScale + 0.15).toFixed(2))));
+              setManualZoom(Math.min(2.6, Number((effectiveScale + 0.15).toFixed(2))));
             }}
             aria-label="Zoom in"
-            className="rounded-lg border border-line-subtle p-1 text-ink-primary transition-colors hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-ink-primary transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
           >
-            <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
+            <ZoomIn className="h-3.5 w-3.5" strokeWidth={1.85} aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -641,7 +582,7 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
             </div>
           ) : loadingDoc || !pdfDoc ? (
             <DocumentViewerSkeleton />
-          ) : viewMode === "vertical" ? (
+          ) : (
             <div className="space-y-4">
               {pageIndices.map((p) => (
                 <PdfPageCanvas
@@ -650,7 +591,6 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
                   pageNumber={p}
                   scale={effectiveScale}
                   documentTitle={documentTitle}
-                  isSlideMode={false}
                   eager={Math.abs(p - pageNumber) <= 1}
                   registerPageElement={registerPageElement}
                   onPageRendered={handlePageRendered}
@@ -658,31 +598,7 @@ export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfV
                 />
               ))}
             </div>
-          ) : (
-            <PdfPageCanvas
-              key={`${contentUrl}-slide-${pageNumber}`}
-              pdfDoc={pdfDoc}
-              pageNumber={pageNumber}
-              scale={effectiveScale}
-              documentTitle={documentTitle}
-              isSlideMode
-              eager
-              registerPageElement={registerPageElement}
-              onPageRendered={handlePageRendered}
-              onTextLayerStatus={handleTextLayerStatus}
-            />
           )}
-
-          {showExtractedPanel && currentPageUnit ? (
-            <div className="mt-4 rounded-xl border border-line-subtle bg-surface-page p-3.5 shadow-2xs">
-              <p className="text-xs font-semibold text-ink-primary">
-                Extracted text · {currentPageUnit.sourceLabel}
-              </p>
-              <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-ink-primary">
-                {currentPageUnit.content}
-              </p>
-            </div>
-          ) : null}
         </div>
       </div>
     </div>

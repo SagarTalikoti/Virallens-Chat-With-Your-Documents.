@@ -18,17 +18,21 @@ import type {
   VerifiedCitationDetail,
 } from "@virallens/shared";
 import {
+  ArrowDown,
+  ArrowDownToLine,
   ArrowUp,
   BookOpen,
   Check,
+  ChevronDown,
   Copy,
-  Download,
   FileText,
-  Filter,
+  History,
+  Layers,
   Loader2,
   MessageSquare,
   Plus,
   ShieldAlert,
+  SlidersHorizontal,
 } from "lucide-react";
 import {
   ApiRequestError,
@@ -47,7 +51,7 @@ import {
   seedConversationsCache,
   seedDocumentsCache,
 } from "@/lib/api-client";
-import { AssistantAvatar, ViralLensWordmark } from "./brand-icons";
+import { AssistantAvatar, FileTypeBadge, ViralLensWordmark } from "./brand-icons";
 import { ThinkingDotsLottie } from "./lottie-animations";
 import { DocumentViewerSkeleton } from "./page-skeletons";
 import { usePortalContext } from "./portal-context";
@@ -101,30 +105,89 @@ export function RagWorkspace({
         d.latestVersion.embeddingStatus === "succeeded")
   );
 
-  const [selectedDocId, setSelectedDocId] = useState<string>(
+  const initialResolvedDocId =
     initialDocumentId && resolvedInitialDocs.some((d) => d.id === initialDocumentId)
       ? initialDocumentId
-      : (initialDocumentId ?? readyDocs[0]?.id ?? resolvedInitialDocs[0]?.id ?? "")
-  );
+      : (initialDocumentId ?? readyDocs[0]?.id ?? resolvedInitialDocs[0]?.id ?? "");
+
+  const [selectedDocId, setSelectedDocId] = useState<string>(initialResolvedDocId);
   const [scopeMode, setScopeMode] = useState<"selected" | "multi" | "all">(
-    initialDocumentId ? "selected" : "all"
+    initialResolvedDocId ? "selected" : "all"
   );
   const [multiDocIds, setMultiDocIds] = useState<string[]>(() =>
-    initialDocumentId ? [initialDocumentId] : []
+    initialResolvedDocId ? [initialResolvedDocId] : []
   );
   const [showScopeFilter, setShowScopeFilter] = useState(false);
+  const [docMenuOpen, setDocMenuOpen] = useState(false);
+  const [historyMenuOpen, setHistoryMenuOpen] = useState(false);
+  const docMenuRef = useRef<HTMLDivElement | null>(null);
+  const historyMenuRef = useRef<HTMLDivElement | null>(null);
 
   const [conversations, setConversations] = useState<ConversationSummary[]>(resolvedInitialConvs);
   const prevInitialDocIdRef = useRef<string | null | undefined>(initialDocumentId);
 
-  const switchActiveDocument = useCallback((docId: string) => {
-    if (!docId) return;
-    setActiveCitation(null);
-    setPreviewError(null);
-    setScopeMode("selected");
-    setSelectedDocId(docId);
-    setMultiDocIds([docId]);
-  }, []);
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(
+    initialConversationId ?? null
+  );
+  const [messages, setMessages] = useState<ConversationMessageDto[]>([]);
+
+  const [preview, setPreview] = useState<DocumentPreviewResponse | null>(null);
+  const [previewLoading, setPreviewLoading] = useState<boolean>(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+
+  const [activeCitation, setActiveCitation] = useState<UiCitationTarget | null>(null);
+  const [citationLoading, setCitationLoading] = useState<boolean>(false);
+
+  const switchActiveDocument = useCallback(
+    (docId: string) => {
+      if (!docId) return;
+      setActiveCitation(null);
+      setPreviewError(null);
+      setScopeMode("selected");
+      setSelectedDocId(docId);
+      setMultiDocIds([docId]);
+      setDocMenuOpen(false);
+      setHistoryMenuOpen(false);
+      // Start cleanly scoped to the selected document instead of carrying over previous PDF history
+      setActiveConversationId((prevConvId) => {
+        if (!prevConvId) return null;
+        const conv = conversations.find((c) => c.id === prevConvId);
+        const belongs =
+          conv && (conv.documentId === docId || conv.selectedDocumentIds.includes(docId));
+        if (!belongs) {
+          setMessages([]);
+          return null;
+        }
+        return prevConvId;
+      });
+    },
+    [conversations]
+  );
+
+  useEffect(() => {
+    if (!docMenuOpen && !historyMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (docMenuRef.current && target && !docMenuRef.current.contains(target)) {
+        setDocMenuOpen(false);
+      }
+      if (historyMenuRef.current && target && !historyMenuRef.current.contains(target)) {
+        setHistoryMenuOpen(false);
+      }
+    };
+    const handleKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setDocMenuOpen(false);
+        setHistoryMenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", handleOutside);
+    window.addEventListener("keydown", handleKey);
+    return () => {
+      window.removeEventListener("mousedown", handleOutside);
+      window.removeEventListener("keydown", handleKey);
+    };
+  }, [docMenuOpen, historyMenuOpen]);
 
   useEffect(() => {
     if (initialDocuments && initialDocuments.length > 0) {
@@ -207,22 +270,64 @@ export function RagWorkspace({
       cancelled = true;
     };
   }, []);
-  const [activeConversationId, setActiveConversationId] = useState<string | null>(
-    initialConversationId ?? null
-  );
-  const [messages, setMessages] = useState<ConversationMessageDto[]>([]);
+  // Keep RagWorkspace synchronized immediately whenever any document is uploaded or deleted
+  useEffect(() => {
+    const onDocsUpdated = (event: Event) => {
+      const custom = event as CustomEvent<{ deletedId?: string }>;
+      const deletedId = custom.detail?.deletedId;
+      if (deletedId) {
+        setDocuments((prev) => prev.filter((d) => d.id !== deletedId));
+        setMultiDocIds((prev) => prev.filter((id) => id !== deletedId));
+        setActiveCitation((prev) => (prev?.documentId === deletedId ? null : prev));
+        setPreview((prev) => (prev?.documentId === deletedId ? null : prev));
+        setSelectedDocId((prev) => (prev === deletedId ? "" : prev));
+        setConversations((prev) =>
+          prev.filter(
+            (c) =>
+              c.documentId !== deletedId &&
+              !(c.selectedDocumentIds.length === 1 && c.selectedDocumentIds[0] === deletedId)
+          )
+        );
+        if (activeConversationId) {
+          const activeConv = conversations.find((c) => c.id === activeConversationId);
+          if (
+            activeConv &&
+            (activeConv.documentId === deletedId ||
+              activeConv.selectedDocumentIds.includes(deletedId))
+          ) {
+            setActiveConversationId(null);
+            setMessages([]);
+          }
+        }
+      }
 
-  const [preview, setPreview] = useState<DocumentPreviewResponse | null>(null);
-  const [previewLoading, setPreviewLoading] = useState<boolean>(false);
-  const [previewError, setPreviewError] = useState<string | null>(null);
+      void Promise.all([
+        listDocuments({}, { bypassCache: true }),
+        listConversations({ bypassCache: true }),
+      ])
+        .then(([docsRes, convRes]) => {
+          setDocuments(docsRes.documents);
+          setConversations(convRes.conversations);
+          setSelectedDocId((prev) => {
+            if (prev && docsRes.documents.some((d) => d.id === prev)) return prev;
+            const nextDoc =
+              docsRes.documents.find((d) => d.activeVersion?.processingStage === "ready") ??
+              docsRes.documents[0];
+            return nextDoc?.id ?? "";
+          });
+        })
+        .catch(() => undefined);
+    };
 
-  const [activeCitation, setActiveCitation] = useState<UiCitationTarget | null>(null);
-  const [citationLoading, setCitationLoading] = useState<boolean>(false);
+    window.addEventListener("virallens:documents-updated", onDocsUpdated);
+    return () => window.removeEventListener("virallens:documents-updated", onDocsUpdated);
+  }, [activeConversationId, conversations]);
 
   const [question, setQuestion] = useState<string>("");
   const [asking, setAsking] = useState<boolean>(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [justArrivedMessageId, setJustArrivedMessageId] = useState<string | null>(null);
+  const [showScrollToBottom, setShowScrollToBottom] = useState<boolean>(false);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const autoFollowRef = useRef<boolean>(true);
@@ -242,14 +347,25 @@ export function RagWorkspace({
     const handleScroll = () => {
       const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
       autoFollowRef.current = distanceFromBottom < 110;
+      setShowScrollToBottom(distanceFromBottom > 90 && el.scrollHeight > el.clientHeight + 40);
     };
     el.addEventListener("scroll", handleScroll, { passive: true });
     return () => el.removeEventListener("scroll", handleScroll);
   }, []);
 
+  useEffect(() => {
+    const el = chatScrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setShowScrollToBottom(
+      messages.length > 0 && distanceFromBottom > 90 && el.scrollHeight > el.clientHeight + 40
+    );
+  }, [messages.length, asking]);
+
   const scrollChatToBottom = useCallback(() => {
     if (typeof window === "undefined") return;
     autoFollowRef.current = true;
+    setShowScrollToBottom(false);
     window.requestAnimationFrame(() => {
       const el = chatScrollRef.current;
       if (el) {
@@ -720,9 +836,13 @@ export function RagWorkspace({
                 type="button"
                 onClick={() => void handleDownloadActivePreview()}
                 disabled={!preview}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-line-subtle px-2.5 py-1 text-[11px] font-medium text-ink-primary transition-colors hover:bg-surface-secondary disabled:opacity-50"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line-subtle bg-white px-2.5 py-1 text-[11px] font-medium text-ink-primary transition-colors hover:bg-surface-secondary disabled:opacity-50"
               >
-                <Download className="h-3 w-3" aria-hidden="true" />
+                <ArrowDownToLine
+                  className="h-3.5 w-3.5 text-ink-secondary"
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
                 <span>Download</span>
               </button>
             </div>
@@ -789,94 +909,244 @@ export function RagWorkspace({
         {/* RIGHT PANEL: Chat Conversation */}
         <section
           aria-label="Document conversation"
-          className={`flex h-full min-h-0 min-w-0 flex-col bg-surface-page lg:col-span-6 ${
+          className={`relative flex h-full min-h-0 min-w-0 flex-col bg-surface-page lg:col-span-6 ${
             mobileTab === "chat" ? "flex" : "hidden lg:flex"
           }`}
         >
           {/* Single Clean Chat Control Bar */}
-          <div className="border-b border-line-subtle bg-surface-page px-3 py-2 sm:px-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                <select
+          <div className="border-b border-line-subtle bg-surface-page px-3.5 py-2 sm:px-4">
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Custom Neat Document Dropdown */}
+              <div ref={docMenuRef} className="relative">
+                <button
                   id="workspace-doc-select"
+                  type="button"
+                  aria-haspopup="listbox"
+                  aria-expanded={docMenuOpen}
                   aria-label="Active document scope"
-                  value={scopeMode === "all" ? "__ALL__" : selectedDocId}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setActiveCitation(null);
-                    if (val === "__ALL__") {
-                      setScopeMode("all");
-                    } else {
-                      switchActiveDocument(val);
-                      if (typeof window !== "undefined") {
-                        window.history.replaceState(
-                          null,
-                          "",
-                          `/workspace?documentId=${encodeURIComponent(val)}`
-                        );
-                        window.dispatchEvent(
-                          new CustomEvent("virallens:select-document", {
-                            detail: { documentId: val },
-                          })
-                        );
-                      }
-                    }
+                  onClick={() => {
+                    setDocMenuOpen((prev) => !prev);
+                    setHistoryMenuOpen(false);
                   }}
-                  className="min-w-0 max-w-[190px] truncate rounded-lg border border-line-subtle bg-surface-page px-2.5 py-1 text-xs font-medium text-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
+                  className={`inline-flex h-8 max-w-[230px] items-center gap-2 rounded-xl border px-2.5 text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4312EE]/40 ${
+                    docMenuOpen
+                      ? "border-[#4312EE]/50 bg-[#F7F6FF] text-ink-primary shadow-2xs"
+                      : "border-line-subtle bg-white text-ink-primary hover:border-[#CFD5E6] hover:bg-surface-secondary/50"
+                  }`}
                 >
-                  <option value="__ALL__">All documents ({readyDocs.length})</option>
-                  {documents.map((doc) => (
-                    <option key={doc.id} value={doc.id}>
-                      {doc.title}
-                    </option>
-                  ))}
-                </select>
-
-                {readyDocs.length > 1 ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowScopeFilter((prev) => !prev)}
-                    data-testid="toggle-scope-filter"
-                    aria-expanded={showScopeFilter}
-                    className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium transition-colors ${
-                      scopeMode === "multi"
-                        ? "border-brand-primary bg-brand-tint text-brand-primary"
-                        : "border-line-subtle bg-surface-page text-ink-secondary hover:bg-surface-secondary"
+                  {scopeMode === "all" || !selectedDocMeta ? (
+                    <Layers className="h-3.5 w-3.5 shrink-0 text-[#4312EE]" aria-hidden="true" />
+                  ) : (
+                    <FileTypeBadge
+                      formatCategory={selectedDocMeta.latestVersion.formatCategory}
+                      detectedFormat={selectedDocMeta.latestVersion.detectedFormat}
+                      size="sm"
+                    />
+                  )}
+                  <span className="truncate">
+                    {scopeMode === "all"
+                      ? `All documents (${readyDocs.length})`
+                      : (selectedDocMeta?.title ?? "Select document")}
+                  </span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 shrink-0 text-ink-secondary transition-transform duration-150 ${
+                      docMenuOpen ? "rotate-180 text-[#4312EE]" : ""
                     }`}
-                  >
-                    <Filter className="h-3 w-3" aria-hidden="true" />
-                    <span>{scopeMode === "multi" ? `${multiDocIds.length}` : "Scope"}</span>
-                  </button>
-                ) : null}
+                    aria-hidden="true"
+                  />
+                </button>
 
-                <select
-                  aria-label="Conversation history"
-                  value={activeConversationId ?? ""}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (!val) handleNewConversation();
-                    else void loadConversation(val);
-                  }}
-                  className="min-w-0 max-w-[165px] truncate rounded-lg border border-line-subtle bg-surface-page px-2.5 py-1 text-xs text-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
-                >
-                  <option value="">History</option>
-                  {conversations.map((conv) => (
-                    <option key={conv.id} value={conv.id}>
-                      {conv.title}
-                    </option>
-                  ))}
-                </select>
+                {docMenuOpen ? (
+                  <div
+                    role="listbox"
+                    aria-label="Choose active document"
+                    className="absolute left-0 top-10 z-40 w-64 rounded-2xl border border-[#E3E7F2] bg-white/95 p-1.5 shadow-[0_14px_36px_rgba(15,23,42,0.12)] backdrop-blur-xl animate-vl-fade-up"
+                  >
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={scopeMode === "all"}
+                      onClick={() => {
+                        setActiveCitation(null);
+                        setScopeMode("all");
+                        setDocMenuOpen(false);
+                      }}
+                      className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition-colors ${
+                        scopeMode === "all"
+                          ? "bg-[#F3F1FF] font-semibold text-[#4312EE]"
+                          : "text-ink-primary hover:bg-surface-secondary"
+                      }`}
+                    >
+                      <Layers className="h-3.5 w-3.5 shrink-0 text-[#4312EE]" aria-hidden="true" />
+                      <span className="flex-1 truncate">All documents ({readyDocs.length})</span>
+                      {scopeMode === "all" ? (
+                        <Check className="h-3.5 w-3.5 shrink-0 text-[#4312EE]" aria-hidden="true" />
+                      ) : null}
+                    </button>
+
+                    {documents.length > 0 ? (
+                      <div className="my-1 border-t border-line-subtle/70" />
+                    ) : null}
+
+                    <div className="max-h-60 space-y-0.5 overflow-y-auto">
+                      {documents.map((doc) => {
+                        const isCurrent = scopeMode === "selected" && selectedDocId === doc.id;
+                        return (
+                          <button
+                            key={doc.id}
+                            type="button"
+                            role="option"
+                            aria-selected={isCurrent}
+                            onClick={() => {
+                              switchActiveDocument(doc.id);
+                              if (typeof window !== "undefined") {
+                                window.history.replaceState(
+                                  null,
+                                  "",
+                                  `/workspace?documentId=${encodeURIComponent(doc.id)}`
+                                );
+                                window.dispatchEvent(
+                                  new CustomEvent("virallens:select-document", {
+                                    detail: { documentId: doc.id },
+                                  })
+                                );
+                              }
+                            }}
+                            className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition-colors ${
+                              isCurrent
+                                ? "bg-[#F3F1FF] font-semibold text-[#4312EE]"
+                                : "text-ink-primary hover:bg-surface-secondary"
+                            }`}
+                          >
+                            <FileTypeBadge
+                              formatCategory={doc.latestVersion.formatCategory}
+                              detectedFormat={doc.latestVersion.detectedFormat}
+                              size="sm"
+                            />
+                            <span className="flex-1 truncate">{doc.title}</span>
+                            {isCurrent ? (
+                              <Check
+                                className="h-3.5 w-3.5 shrink-0 text-[#4312EE]"
+                                aria-hidden="true"
+                              />
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
               </div>
 
-              <button
-                type="button"
-                onClick={handleNewConversation}
-                data-testid="new-conversation-btn"
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-line-subtle bg-surface-secondary px-2.5 py-1 text-xs font-medium text-ink-primary transition-colors hover:bg-surface-page"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>New chat</span>
-              </button>
+              {readyDocs.length > 1 ? (
+                <button
+                  type="button"
+                  onClick={() => setShowScopeFilter((prev) => !prev)}
+                  data-testid="toggle-scope-filter"
+                  aria-expanded={showScopeFilter}
+                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-colors ${
+                    scopeMode === "multi"
+                      ? "border-[#4312EE]/40 bg-[#F3F1FF] text-[#4312EE]"
+                      : "border-line-subtle bg-white text-ink-secondary hover:bg-surface-secondary hover:text-ink-primary"
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{scopeMode === "multi" ? `${multiDocIds.length}` : "Scope"}</span>
+                </button>
+              ) : null}
+
+              {/* Custom Neat History Dropdown */}
+              <div ref={historyMenuRef} className="relative">
+                <button
+                  type="button"
+                  aria-haspopup="listbox"
+                  aria-expanded={historyMenuOpen}
+                  aria-label="Conversation history"
+                  onClick={() => {
+                    setHistoryMenuOpen((prev) => !prev);
+                    setDocMenuOpen(false);
+                  }}
+                  className={`inline-flex h-8 max-w-[190px] items-center gap-2 rounded-xl border px-2.5 text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4312EE]/40 ${
+                    historyMenuOpen
+                      ? "border-[#4312EE]/50 bg-[#F7F6FF] text-ink-primary shadow-2xs"
+                      : "border-line-subtle bg-white text-ink-secondary hover:border-[#CFD5E6] hover:bg-surface-secondary/50 hover:text-ink-primary"
+                  }`}
+                >
+                  <History className="h-3.5 w-3.5 shrink-0 text-ink-secondary" aria-hidden="true" />
+                  <span className="truncate">
+                    {activeConversationId
+                      ? (conversations.find((c) => c.id === activeConversationId)?.title ??
+                        "Conversation")
+                      : "History"}
+                  </span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 shrink-0 text-ink-secondary transition-transform duration-150 ${
+                      historyMenuOpen ? "rotate-180 text-[#4312EE]" : ""
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                {historyMenuOpen ? (
+                  <div
+                    role="listbox"
+                    aria-label="Past conversations"
+                    className="absolute left-0 top-10 z-40 w-64 rounded-2xl border border-[#E3E7F2] bg-white/95 p-1.5 shadow-[0_14px_36px_rgba(15,23,42,0.12)] backdrop-blur-xl animate-vl-fade-up"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleNewConversation();
+                        setHistoryMenuOpen(false);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-[#4312EE] transition-colors hover:bg-[#F3F1FF]"
+                    >
+                      <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>Start fresh conversation</span>
+                    </button>
+
+                    {conversations.length > 0 ? (
+                      <>
+                        <div className="my-1 border-t border-line-subtle/70" />
+                        <div className="max-h-56 space-y-0.5 overflow-y-auto">
+                          {conversations.map((conv) => {
+                            const isCurrentConv = activeConversationId === conv.id;
+                            return (
+                              <button
+                                key={conv.id}
+                                type="button"
+                                role="option"
+                                aria-selected={isCurrentConv}
+                                onClick={() => {
+                                  setHistoryMenuOpen(false);
+                                  void loadConversation(conv.id);
+                                }}
+                                className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition-colors ${
+                                  isCurrentConv
+                                    ? "bg-[#F3F1FF] font-semibold text-[#4312EE]"
+                                    : "text-ink-primary hover:bg-surface-secondary"
+                                }`}
+                              >
+                                <span className="flex-1 truncate">{conv.title}</span>
+                                {isCurrentConv ? (
+                                  <Check
+                                    className="h-3.5 w-3.5 shrink-0 text-[#4312EE]"
+                                    aria-hidden="true"
+                                  />
+                                ) : null}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </>
+                    ) : (
+                      <p className="px-2.5 py-2 text-[11px] text-ink-secondary">
+                        No saved conversations yet.
+                      </p>
+                    )}
+                  </div>
+                ) : null}
+              </div>
             </div>
 
             <span className="sr-only" data-testid="qa-scope-indicator">
@@ -1063,43 +1333,60 @@ export function RagWorkspace({
             </div>
           ) : null}
 
-          <form onSubmit={handleSubmitForm} className="px-4 pb-4 pt-2 sm:px-6">
-            <label htmlFor="rag-question-input" className="sr-only">
-              Ask a question about your documents
-            </label>
-            <div className="vl-travel-border-composer shadow-[0_10px_32px_rgba(15,23,42,0.06)] transition-shadow duration-200 focus-within:shadow-[0_14px_38px_rgba(67,18,238,0.12)]">
-              <div className="rounded-[22.5px] bg-white/95 px-4 pb-3 pt-3.5 backdrop-blur-xl">
-                <textarea
-                  ref={textareaRef}
-                  id="rag-question-input"
-                  rows={1}
-                  value={question}
-                  onChange={(e) => setQuestion(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  placeholder="Ask anything about your document..."
-                  className="min-h-[44px] max-h-[156px] w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-ink-primary placeholder:text-ink-secondary/75 focus:outline-none"
-                />
-                <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#ECEFF6] pt-2.5">
-                  <span className="truncate text-[11px] text-ink-secondary/80">
-                    Enter to send · Shift+Enter for new line
-                  </span>
+          <div className="relative px-4 pb-4 pt-2 sm:px-6">
+            {showScrollToBottom ? (
+              <div className="pointer-events-none absolute -top-11 left-0 right-0 z-20 flex justify-center">
+                <button
+                  type="button"
+                  onClick={scrollChatToBottom}
+                  data-testid="chat-scroll-to-bottom"
+                  aria-label="Scroll to latest message"
+                  title="Scroll to latest"
+                  className="pointer-events-auto inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#E2E6F2] bg-white/95 text-[#4312EE] shadow-[0_8px_24px_rgba(15,23,42,0.12)] backdrop-blur-md transition-all hover:scale-105 hover:border-[#4312EE]/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4312EE]"
+                >
+                  <ArrowDown className="h-4 w-4" strokeWidth={2.2} aria-hidden="true" />
+                </button>
+              </div>
+            ) : null}
 
-                  <button
-                    type="submit"
-                    disabled={asking || question.trim().length < 2}
-                    aria-label="Send question"
-                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-vl-gradient text-white shadow-[0_4px_14px_rgba(67,18,238,0.28)] transition-all hover:scale-105 disabled:opacity-35 disabled:hover:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4312EE] focus-visible:ring-offset-1"
-                  >
-                    {asking ? (
-                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <ArrowUp className="h-4 w-4" aria-hidden="true" />
-                    )}
-                  </button>
+            <form onSubmit={handleSubmitForm}>
+              <label htmlFor="rag-question-input" className="sr-only">
+                Ask a question about your documents
+              </label>
+              <div className="vl-travel-border-composer shadow-[0_10px_32px_rgba(15,23,42,0.06)] transition-shadow duration-200 focus-within:shadow-[0_14px_38px_rgba(67,18,238,0.12)]">
+                <div className="rounded-[22.5px] bg-white/95 px-4 pb-3 pt-3.5 backdrop-blur-xl">
+                  <textarea
+                    ref={textareaRef}
+                    id="rag-question-input"
+                    rows={1}
+                    value={question}
+                    onChange={(e) => setQuestion(e.target.value)}
+                    onKeyDown={handleKeyDown}
+                    placeholder="Ask anything about your document..."
+                    className="min-h-[44px] max-h-[156px] w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-ink-primary placeholder:text-ink-secondary/75 focus:outline-none"
+                  />
+                  <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#ECEFF6] pt-2.5">
+                    <span className="truncate text-[11px] text-ink-secondary/80">
+                      Enter to send · Shift+Enter for new line
+                    </span>
+
+                    <button
+                      type="submit"
+                      disabled={asking || question.trim().length < 2}
+                      aria-label="Send question"
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-vl-gradient text-white shadow-[0_4px_14px_rgba(67,18,238,0.28)] transition-all hover:scale-105 disabled:opacity-35 disabled:hover:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4312EE] focus-visible:ring-offset-1"
+                    >
+                      {asking ? (
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <ArrowUp className="h-4 w-4" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
                 </div>
               </div>
-            </div>
-          </form>
+            </form>
+          </div>
         </section>
       </div>
     </div>

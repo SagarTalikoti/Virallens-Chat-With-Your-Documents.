@@ -136,7 +136,8 @@ export class DeletionRepository {
         ...new Set(keysRes.rows.map((r) => r.storage_key).filter((k) => k.length > 0)),
       ];
 
-      // Immediately quarantine document & deactivate versions so retrieval, previews, and URLs are blocked at once
+      // Immediately quarantine document, scrub derived search/citation data, and clean conversations
+      // so deleted PDF content can never appear in retrieval or follow-up queries.
       await client.query(
         `UPDATE document_versions
          SET is_active = false
@@ -149,6 +150,45 @@ export class DeletionRepository {
          SET deleted_at = COALESCE(deleted_at, NOW()),
              active_version_id = NULL
          WHERE id = $1 AND user_id = $2`,
+        [documentId, userId]
+      );
+
+      await client.query(
+        `DELETE FROM citations
+         WHERE document_id = $1 AND user_id = $2`,
+        [documentId, userId]
+      );
+
+      await client.query(
+        `DELETE FROM document_chunks
+         WHERE document_id = $1 AND user_id = $2`,
+        [documentId, userId]
+      );
+
+      await client.query(
+        `DELETE FROM document_extracted_units
+         WHERE document_id = $1 AND user_id = $2`,
+        [documentId, userId]
+      );
+
+      await client.query(
+        `DELETE FROM conversations
+         WHERE user_id = $2
+           AND (
+             document_id = $1
+             OR (
+               document_id IS NULL
+               AND cardinality(selected_document_ids) > 0
+               AND array_length(array_remove(selected_document_ids, $1), 1) IS NULL
+             )
+           )`,
+        [documentId, userId]
+      );
+
+      await client.query(
+        `UPDATE conversations
+         SET selected_document_ids = array_remove(selected_document_ids, $1)
+         WHERE user_id = $2 AND $1 = ANY(selected_document_ids)`,
         [documentId, userId]
       );
 

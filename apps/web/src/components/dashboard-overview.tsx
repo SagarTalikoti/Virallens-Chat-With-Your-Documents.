@@ -8,20 +8,16 @@ import {
   BarChart2,
   Check,
   Code2,
-  Cpu,
-  FileSearch,
   FileSpreadsheet,
   FileText,
   Image as ImageIcon,
-  Network,
   RotateCcw,
   Upload,
-  Zap,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FileTypeBadge, ViralLensLogo } from "@/components/brand-icons";
+import { FileTypeBadge, ViralLensRoundMark } from "@/components/brand-icons";
 import { usePortalContext } from "@/components/portal-context";
 import {
   ApiRequestError,
@@ -29,6 +25,7 @@ import {
   getDocumentStatus,
   listDeletionJobs,
   listDocuments,
+  prefetchDocumentPreview,
   retryDeletionJob,
   retryDocumentExtraction,
   uploadDocumentWithProgress,
@@ -114,224 +111,94 @@ function DocumentProcessingCard({ state }: { state: UploadTrackState }) {
         : 45;
 
   const isUploadDone = state.phase === "preparing";
-  const isExtracting =
-    state.stage === "uploaded" ||
-    state.stage === "extracting_text" ||
-    state.stage === "processing_pages";
   const isExtractDone =
     state.stage === "chunking" ||
     state.stage === "generating_embeddings" ||
     state.stage === "indexing" ||
     state.stage === "ready";
-  const isIndexing =
-    state.stage === "chunking" ||
-    state.stage === "generating_embeddings" ||
-    state.stage === "indexing";
   const isReady = state.stage === "ready";
 
   const extTag = getFileExtensionTag(state.filename);
-  const statusBadgeText = isReady
-    ? "Ready to open"
+  const statusText = isReady
+    ? "Opening workspace..."
     : state.phase === "uploading"
-      ? "Uploading document"
+      ? "Uploading document..."
       : state.stage
         ? PROCESSING_STAGE_LABELS[state.stage]
-        : "Processing document";
+        : "Processing document...";
 
-  const stepItems = [
-    {
-      label: "Upload",
-      done: isUploadDone,
-      active: state.phase === "uploading",
-      icon: Upload,
-    },
-    {
-      label: "Extract text",
-      done: isExtractDone,
-      active: isUploadDone && isExtracting,
-      icon: Cpu,
-    },
-    {
-      label: "Index content",
-      done: isReady,
-      active: isIndexing,
-      icon: FileSearch,
-    },
-    {
-      label: "Ready to use",
-      done: isReady,
-      active: false,
-      icon: Check,
-    },
-  ];
-
-  const subTasks = [
-    {
-      label: "Uploading & validating",
-      done: isUploadDone,
-      icon: Zap,
-    },
-    {
-      label: "Extracting text & layout",
-      done: isExtractDone,
-      icon: FileText,
-    },
-    {
-      label: "Building knowledge index",
-      done: isReady,
-      icon: Network,
-    },
+  const miniSteps = [
+    { label: "Upload", done: isUploadDone, active: state.phase === "uploading" },
+    { label: "Extract", done: isExtractDone, active: isUploadDone && !isExtractDone },
+    { label: "Index", done: isReady, active: isExtractDone && !isReady },
   ];
 
   return (
-    <div className="mx-auto max-w-[680px] vl-travel-border shadow-[0_24px_60px_rgba(67,18,238,0.12),0_4px_20px_rgba(15,23,42,0.05)] animate-vl-fade-up">
+    <div className="mx-auto max-w-[440px] vl-travel-border shadow-[0_18px_46px_rgba(67,18,238,0.09),0_4px_16px_rgba(15,23,42,0.04)] animate-vl-fade-up">
       <div
         data-testid="home-preparing-state"
-        className="relative overflow-hidden rounded-[26.5px] bg-gradient-to-b from-white via-[#FAF9FF] to-[#F4F6FF] px-6 py-7 sm:px-9 sm:py-8"
+        className="rounded-[26.5px] bg-white/95 px-6 py-6 backdrop-blur-xl"
       >
-        {/* Subtle Ambient Curve Backdrop */}
-        <svg
-          viewBox="0 0 800 220"
-          className="pointer-events-none absolute inset-x-0 top-10 h-44 w-full opacity-55"
-          preserveAspectRatio="none"
-          aria-hidden="true"
-        >
-          <path
-            d="M0 140 C 180 60, 320 190, 500 110 C 640 50, 720 130, 800 90 L800 220 L0 220 Z"
-            fill="#EDEFFF"
-          />
-        </svg>
-
-        {/* Card Header Bar */}
-        <div className="relative flex items-center justify-between gap-3">
-          <ViralLensLogo />
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#DCE0F4] bg-white/90 px-3 py-1 text-[11px] font-semibold text-[#4312EE] shadow-2xs">
+        <div className="flex items-center gap-3">
+          <div className="relative flex h-12 w-12 shrink-0 items-center justify-center">
             <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                isReady ? "bg-status-success" : "bg-[#4312EE] animate-pulse"
-              }`}
+              className="absolute inset-0 rounded-full border-2 border-[#E6E9F6] border-t-[#4312EE] border-r-[#0EA5E9] animate-vl-ring-spin"
               aria-hidden="true"
             />
-            <span>{statusBadgeText}</span>
-          </span>
-        </div>
-
-        {/* Rotating Circular Gradient Ring + Center Document Badge */}
-        <div className="relative mx-auto mt-6 flex h-32 w-32 items-center justify-center">
-          <div
-            className="absolute inset-0 rounded-full p-[3px] animate-vl-ring-spin"
-            style={{
-              background:
-                "conic-gradient(from 0deg, rgba(168,85,247,0.92) 0deg, rgba(67,18,238,0.95) 115deg, rgba(14,165,233,0.95) 215deg, rgba(226,232,240,0.22) 250deg, rgba(226,232,240,0.18) 360deg)",
-              WebkitMask:
-                "radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3px))",
-              mask: "radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3px))",
-            }}
-            aria-hidden="true"
-          />
-          <div className="relative flex h-20 w-16 flex-col items-center justify-center rounded-2xl border border-[#E2E6F4] bg-white shadow-[0_12px_26px_rgba(67,18,238,0.1)]">
-            <div className="mb-2 space-y-1.5 px-3 w-full">
-              <div className="h-1 w-4/5 rounded-full bg-[#CBD5E1]" />
-              <div className="h-1 w-full rounded-full bg-[#CBD5E1]" />
-              <div className="h-1 w-3/5 rounded-full bg-[#CBD5E1]" />
-            </div>
-            <span className="rounded-md bg-[#E11D48] px-2 py-0.5 text-[10px] font-bold tracking-wide text-white shadow-2xs">
+            <span className="rounded-md bg-[#EEF0FF] px-1.5 py-0.5 text-[10px] font-bold text-[#4312EE]">
               {extTag}
             </span>
           </div>
-        </div>
 
-        {/* Title & Filename */}
-        <div className="relative mt-4 text-center">
-          <h2 className="text-xl font-bold tracking-tight text-[#111827]">
-            {isReady ? "Document ready!" : "Preparing your document..."}
-          </h2>
-          <p className="mt-1 truncate text-xs font-medium text-ink-secondary">
-            {state.filename}
-            {state.fileSizeBytes > 0 ? ` · ${formatFileSize(state.fileSizeBytes)}` : ""}
-          </p>
-        </div>
-
-        {/* 4-Step Connected Horizontal Stepper */}
-        <div className="relative mt-6 grid grid-cols-4 items-start gap-2">
-          {stepItems.map((step, idx) => {
-            const Icon = step.icon;
-            return (
-              <div key={step.label} className="relative flex flex-col items-center text-center">
-                {idx < stepItems.length - 1 ? (
-                  <span
-                    className={`absolute left-[calc(50%+16px)] right-[calc(-50%+16px)] top-4 h-[1.5px] ${
-                      step.done ? "bg-[#5B52F5]" : "bg-[#DFE4F2]"
-                    }`}
-                    aria-hidden="true"
-                  />
-                ) : null}
-                <span
-                  className={`relative z-10 flex h-8 w-8 items-center justify-center rounded-full text-xs font-semibold transition-all ${
-                    step.done
-                      ? "bg-[#4F46E5] text-white shadow-[0_4px_12px_rgba(79,70,229,0.28)]"
-                      : step.active
-                        ? "border-2 border-[#4F46E5] bg-white text-[#4F46E5] shadow-[0_0_0_4px_rgba(79,70,229,0.14)]"
-                        : "border border-[#D8DEEE] bg-white text-ink-secondary/70"
-                  }`}
-                >
-                  {step.done ? (
-                    <Check className="h-4 w-4" aria-hidden="true" />
-                  ) : (
-                    <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                </span>
-                <span
-                  className={`mt-2 text-[11px] font-medium leading-tight ${
-                    step.done || step.active ? "text-[#1E1B4B] font-semibold" : "text-ink-secondary"
-                  }`}
-                >
-                  {step.label}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Smooth Gradient Progress Bar + Percentage */}
-        <div className="relative mt-6 flex items-center gap-3">
-          <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-[#E8ECF7] p-[1px]">
-            <div
-              className="h-full rounded-full transition-all duration-500 ease-out"
-              style={{
-                width: `${effectivePct}%`,
-                backgroundImage: "linear-gradient(90deg, #9333EA 0%, #4312EE 52%, #0EA5E9 100%)",
-              }}
-            />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <ViralLensRoundMark size={16} />
+              <p className="truncate text-sm font-semibold text-[#111827]">{state.filename}</p>
+            </div>
+            <p className="mt-0.5 text-xs text-ink-secondary">
+              {statusText}
+              {state.fileSizeBytes > 0 ? ` · ${formatFileSize(state.fileSizeBytes)}` : ""}
+            </p>
           </div>
-          <span className="w-10 text-right text-xs font-bold tabular-nums text-[#312E81]">
+
+          <span className="shrink-0 text-xs font-bold tabular-nums text-[#4312EE]">
             {effectivePct}%
           </span>
         </div>
 
-        {/* Bottom 3-Item Status Bar */}
-        <div className="relative mt-5 grid grid-cols-1 gap-2 rounded-2xl border border-[#E5E8F5] bg-white/85 px-4 py-2.5 shadow-2xs sm:grid-cols-3">
-          {subTasks.map((task) => {
-            const Icon = task.icon;
-            return (
-              <div
-                key={task.label}
-                className="flex items-center justify-center gap-2 text-[11.5px]"
+        <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-[#ECEFF7]">
+          <div
+            className="h-full rounded-full transition-all duration-300 ease-out"
+            style={{
+              width: `${effectivePct}%`,
+              backgroundImage: "linear-gradient(90deg, #9333EA 0%, #4312EE 52%, #0EA5E9 100%)",
+            }}
+          />
+        </div>
+
+        <div className="mt-4 flex items-center justify-between text-[11px]">
+          {miniSteps.map((step) => (
+            <div key={step.label} className="flex items-center gap-1.5">
+              <span
+                className={`inline-flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-semibold ${
+                  step.done
+                    ? "bg-[#4312EE] text-white"
+                    : step.active
+                      ? "border border-[#4312EE] bg-[#F4F2FF] text-[#4312EE]"
+                      : "border border-[#D8DEEE] text-transparent"
+                }`}
               >
-                <Icon className="h-3.5 w-3.5 shrink-0 text-[#4F46E5]" aria-hidden="true" />
-                <span className="truncate font-medium text-ink-primary">{task.label}</span>
-                <span
-                  className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full ${
-                    task.done
-                      ? "bg-[#EEF0FF] text-[#4312EE]"
-                      : "border border-[#DCE1F0] text-transparent"
-                  }`}
-                >
-                  <Check className="h-2.5 w-2.5" aria-hidden="true" />
-                </span>
-              </div>
-            );
-          })}
+                <Check className="h-2.5 w-2.5" aria-hidden="true" />
+              </span>
+              <span
+                className={
+                  step.done || step.active ? "font-semibold text-[#111827]" : "text-ink-secondary"
+                }
+              >
+                {step.label}
+              </span>
+            </div>
+          ))}
         </div>
       </div>
     </div>
@@ -386,8 +253,24 @@ export function DashboardOverview({
         setDeletionJobs(jobsRes.jobs);
       })
       .catch(() => undefined);
+
+    const onDocsUpdated = (event: Event) => {
+      const custom = event as CustomEvent<{ deletedId?: string }>;
+      if (custom.detail?.deletedId) {
+        setDocuments((prev) => prev.filter((d) => d.id !== custom.detail.deletedId));
+      }
+      void Promise.all([listDocuments({}, { bypassCache: true }), listDeletionJobs()])
+        .then(([docsRes, jobsRes]) => {
+          if (cancelled) return;
+          setDocuments(docsRes.documents);
+          setDeletionJobs(jobsRes.jobs);
+        })
+        .catch(() => undefined);
+    };
+    window.addEventListener("virallens:documents-updated", onDocsUpdated);
     return () => {
       cancelled = true;
+      window.removeEventListener("virallens:documents-updated", onDocsUpdated);
     };
   }, []);
 
@@ -419,6 +302,7 @@ export function DashboardOverview({
               stage: "ready",
               errorMessage: null,
             });
+            prefetchDocumentPreview(docId);
             window.dispatchEvent(new CustomEvent("virallens:documents-updated"));
             router.push(`/workspace?documentId=${encodeURIComponent(docId)}`);
             return;
@@ -445,7 +329,7 @@ export function DashboardOverview({
           }));
           pollTimerRef.current = setTimeout(() => {
             void check();
-          }, 500);
+          }, 350);
         } catch (err) {
           if (!isMountedRef.current) return;
           const msg =

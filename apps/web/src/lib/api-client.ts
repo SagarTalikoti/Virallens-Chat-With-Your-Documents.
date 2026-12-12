@@ -486,6 +486,7 @@ export async function deleteDocument(documentId: string): Promise<DeleteDocument
     { method: "DELETE", errorLabel: "document deletion" }
   );
   invalidateDocumentCaches(documentId);
+  invalidateConversationCaches();
   return res;
 }
 

@@ -72,8 +72,8 @@ const EnvSchema = z
     MAX_ARCHIVE_ENTRIES: z.coerce.number().int().min(10).max(20000).default(2000),
     MAX_ARCHIVE_COMPRESSION_RATIO: z.coerce.number().int().min(10).max(1000).default(100),
     UPLOAD_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(1000).default(30),
-    WORKER_POLL_INTERVAL_MS: z.coerce.number().int().min(250).max(60000).default(2000),
-    WORKER_MAX_IDLE_POLL_MS: z.coerce.number().int().min(250).max(600_000).default(60_000),
+    WORKER_POLL_INTERVAL_MS: z.coerce.number().int().min(250).max(60000).default(500),
+    WORKER_MAX_IDLE_POLL_MS: z.coerce.number().int().min(250).max(600_000).default(10_000),
     WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(2),
     RUN_MIGRATIONS_ON_START: z
       .enum(["true", "false"])
@@ -85,7 +85,7 @@ const EnvSchema = z
     CHUNK_TARGET_TOKENS: z.coerce.number().int().min(100).max(2000).default(450),
     CHUNK_MAX_TOKENS: z.coerce.number().int().min(150).max(4000).default(600),
     CHUNK_OVERLAP_TOKENS: z.coerce.number().int().min(0).max(500).default(80),
-    EMBEDDING_BATCH_SIZE: z.coerce.number().int().min(1).max(256).default(32),
+    EMBEDDING_BATCH_SIZE: z.coerce.number().int().min(1).max(256).default(64),
     EMBEDDING_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(30000),
     EMBEDDING_MAX_RETRIES: z.coerce.number().int().min(0).max(8).default(3),
 

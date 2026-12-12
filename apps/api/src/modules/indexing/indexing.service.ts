@@ -22,6 +22,7 @@ export interface DocumentIndexingConfig {
 
 export class DocumentIndexingService {
   private readonly batchSize: number;
+  private schemaVerified = false;
 
   constructor(
     private readonly repo: IndexingRepository,
@@ -30,10 +31,11 @@ export class DocumentIndexingService {
     private readonly logger: pino.Logger,
     config: Partial<DocumentIndexingConfig> = {}
   ) {
-    this.batchSize = Math.max(1, Math.min(256, config.embeddingBatchSize ?? 32));
+    this.batchSize = Math.max(1, Math.min(256, config.embeddingBatchSize ?? 64));
   }
 
   async verifySchemaCompatibility(): Promise<void> {
+    if (this.schemaVerified) return;
     const dbDims = await this.repo.getVectorColumnDimension();
     if (dbDims !== null && dbDims !== this.embeddingProvider.dimensions) {
       throw new IndexingStageError(
@@ -42,6 +44,7 @@ export class DocumentIndexingService {
         { retryable: false }
       );
     }
+    this.schemaVerified = true;
   }
 
   async indexDocumentVersion(input: {
@@ -111,10 +114,13 @@ export class DocumentIndexingService {
     );
 
     let embeddedNow = 0;
+    const batches: Array<typeof pendingChunks> = [];
     for (let offset = 0; offset < pendingChunks.length; offset += this.batchSize) {
-      const batch = pendingChunks.slice(offset, offset + this.batchSize);
-      const batchTexts = batch.map((c) => c.content);
+      batches.push(pendingChunks.slice(offset, offset + this.batchSize));
+    }
 
+    const embedBatch = async (batch: typeof pendingChunks): Promise<number[][]> => {
+      const batchTexts = batch.map((c) => c.content);
       let vectors: number[][];
       try {
         vectors = await this.embeddingProvider.embedTexts(batchTexts);
@@ -153,20 +159,29 @@ export class DocumentIndexingService {
           { retryable: false }
         );
       }
+      return vectors;
+    };
 
-      await this.repo.saveBatchEmbeddingsSuccess({
-        userId: input.userId,
-        versionId: input.versionId,
-        items: batch.map((item, idx) => ({
-          chunkId: item.id,
-          vector: vectors[idx]!,
-        })),
-        provider: embeddingMeta.provider,
-        model: embeddingMeta.model,
-        dimensions: embeddingMeta.dimensions,
-      });
-
-      embeddedNow += batch.length;
+    // Process up to 2 embedding batches concurrently while keeping DB persistence ordered
+    for (let i = 0; i < batches.length; i += 2) {
+      const pair = batches.slice(i, i + 2);
+      const vectorResults = await Promise.all(pair.map((b) => embedBatch(b)));
+      for (let j = 0; j < pair.length; j++) {
+        const batch = pair[j]!;
+        const vectors = vectorResults[j]!;
+        await this.repo.saveBatchEmbeddingsSuccess({
+          userId: input.userId,
+          versionId: input.versionId,
+          items: batch.map((item, idx) => ({
+            chunkId: item.id,
+            vector: vectors[idx]!,
+          })),
+          provider: embeddingMeta.provider,
+          model: embeddingMeta.model,
+          dimensions: embeddingMeta.dimensions,
+        });
+        embeddedNow += batch.length;
+      }
     }
 
     await this.repo.markVersionIndexingStage(input.userId, input.versionId, "indexing");
