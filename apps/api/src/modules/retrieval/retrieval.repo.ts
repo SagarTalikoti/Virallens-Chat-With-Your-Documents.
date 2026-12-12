@@ -277,4 +277,64 @@ export class RetrievalRepository {
       }));
     });
   }
+
+  /**
+   * Loads brief surrounding context from immediately adjacent chunks (chunk_index - 1 / + 1)
+   * on the exact same document version and user, helping resolve mid-paragraph or heading splits.
+   */
+  async loadAdjacentContextForChunks(
+    userId: string,
+    chunks: ReadonlyArray<{ chunkId: string; versionId: string; chunkIndex: number }>
+  ): Promise<Map<string, string>> {
+    const contextMap = new Map<string, string>();
+    if (chunks.length === 0) return contextMap;
+
+    const versionIds = [...new Set(chunks.map((c) => c.versionId))];
+    const neighborIndices = [
+      ...new Set(chunks.flatMap((c) => [Math.max(0, c.chunkIndex - 1), c.chunkIndex + 1])),
+    ];
+
+    const res = await this.pool.query<{
+      version_id: string;
+      chunk_index: number;
+      content: string;
+    }>(
+      `SELECT dc.version_id, dc.chunk_index, dc.content
+       FROM document_chunks dc
+       JOIN document_versions dv
+         ON dv.id = dc.version_id AND dv.user_id = dc.user_id
+       JOIN documents d
+         ON d.id = dc.document_id AND d.user_id = dc.user_id
+       WHERE dc.user_id = $1
+         AND dc.version_id = ANY($2::uuid[])
+         AND dc.chunk_index = ANY($3::int[])
+         AND dv.is_active = true
+         AND d.deleted_at IS NULL`,
+      [userId, versionIds, neighborIndices]
+    );
+
+    const byKey = new Map<string, string>();
+    for (const row of res.rows) {
+      byKey.set(`${row.version_id}:${row.chunk_index}`, row.content.trim());
+    }
+
+    for (const chunk of chunks) {
+      const parts: string[] = [];
+      if (chunk.chunkIndex > 0) {
+        const prev = byKey.get(`${chunk.versionId}:${chunk.chunkIndex - 1}`);
+        if (prev) {
+          parts.push(`Preceding context: ...${prev.slice(-220).trim()}`);
+        }
+      }
+      const next = byKey.get(`${chunk.versionId}:${chunk.chunkIndex + 1}`);
+      if (next) {
+        parts.push(`Following context: ${next.slice(0, 220).trim()}...`);
+      }
+      if (parts.length > 0) {
+        contextMap.set(chunk.chunkId, parts.join("\n"));
+      }
+    }
+
+    return contextMap;
+  }
 }

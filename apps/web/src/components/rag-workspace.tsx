@@ -1325,23 +1325,33 @@ export function RagWorkspace({
                                           type="button"
                                           data-testid={`inline-citation-${cite.citationNumber}`}
                                           onClick={() => void handleCitationClick(cite)}
-                                          className={`inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left text-xs font-medium transition-colors ${
+                                          className={`flex max-w-full flex-col gap-0.5 rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
                                             isActive
                                               ? "border-[#5B21F6]/40 bg-[#F3EFFF] text-[#4C1D95]"
                                               : "border-line-subtle bg-white text-[#334155] hover:border-[#5B21F6]/30 hover:bg-[#F8F5FF] hover:text-[#4C1D95]"
                                           }`}
                                         >
-                                          <FileText
-                                            className={`h-3.5 w-3.5 shrink-0 ${
-                                              isActive ? "text-[#5B21F6]" : "text-[#64748B]"
-                                            }`}
-                                            aria-hidden="true"
-                                          />
-                                          <span className="truncate">{filename}</span>
-                                          <span className="shrink-0 text-[#94A3B8]">·</span>
-                                          <span className="shrink-0 whitespace-nowrap">
-                                            {locationText}
+                                          <span className="inline-flex max-w-full items-center gap-1.5 text-xs font-medium">
+                                            <FileText
+                                              className={`h-3.5 w-3.5 shrink-0 ${
+                                                isActive ? "text-[#5B21F6]" : "text-[#64748B]"
+                                              }`}
+                                              aria-hidden="true"
+                                            />
+                                            <span className="inline-flex h-4 min-w-[16px] shrink-0 items-center justify-center rounded-full bg-[#F3EFFF] px-1 text-[10px] font-bold text-[#5B21F6]">
+                                              {cite.citationNumber}
+                                            </span>
+                                            <span className="truncate">{filename}</span>
+                                            <span className="shrink-0 text-[#94A3B8]">·</span>
+                                            <span className="shrink-0 whitespace-nowrap">
+                                              {locationText}
+                                            </span>
                                           </span>
+                                          {cite.excerpt ? (
+                                            <span className="line-clamp-1 pl-5 text-[11px] font-normal text-[#64748B]">
+                                              &ldquo;{cite.excerpt}&rdquo;
+                                            </span>
+                                          ) : null}
                                         </button>
                                       );
                                     })}

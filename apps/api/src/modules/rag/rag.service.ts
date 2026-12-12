@@ -12,15 +12,90 @@ import {
 import type pino from "pino";
 import type { LlmProvider } from "../../lib/ai/types.js";
 import { NotFoundError, ServiceUnavailableError } from "../../lib/errors.js";
+import {
+  buildHeuristicFollowupQuery,
+  classifyQueryIntent,
+  extractQueryAnchors,
+  needsConversationContext,
+  normalizeUserQuery,
+} from "../retrieval/query-processor.js";
 import type { HybridRetrievalService } from "../retrieval/retrieval.service.js";
 import type { RagRepository } from "./rag.repo.js";
-import { buildGroundedRagPrompt, parseStructuredRagLlmOutput } from "./rag-prompt.js";
+import {
+  buildFollowupRewritePrompt,
+  buildGroundedRagPrompt,
+  parseStructuredRagLlmOutput,
+} from "./rag-prompt.js";
 
 function normalizeSnippetForCompare(text: string): string {
-  return text.toLowerCase().replace(/\s+/g, " ").trim();
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
-function buildVerifiedExcerpt(chunkContent: string, candidateQuote?: string): string {
+function extractMeaningfulWords(text: string): string[] {
+  return (text.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter(
+    (w) => !["the", "and", "for", "with", "that", "this", "from", "are", "was"].includes(w)
+  );
+}
+
+function tokenOverlapRatio(sourceText: string, candidateText: string): number {
+  const sourceSet = new Set(extractMeaningfulWords(sourceText));
+  const candWords = [...new Set(extractMeaningfulWords(candidateText))];
+  if (sourceSet.size === 0 || candWords.length === 0) return 0;
+  let shared = 0;
+  for (const w of candWords) {
+    if (sourceSet.has(w)) shared += 1;
+  }
+  return shared / candWords.length;
+}
+
+/**
+ * Verifies whether a cited quote or supporting claim genuinely originates from the chunk content.
+ * Prevents hallucinated quotes or misaligned tangential citations from passing verification.
+ */
+function isCitationGroundedInChunk(
+  chunkContent: string,
+  candidateQuote?: string,
+  supportsClaim?: string,
+  inlineReferenced = false
+): boolean {
+  const normChunk = normalizeSnippetForCompare(chunkContent);
+
+  if (candidateQuote && candidateQuote.trim().length >= 8) {
+    const normQuote = normalizeSnippetForCompare(candidateQuote);
+    if (normQuote.length >= 8 && normChunk.includes(normQuote)) {
+      return true;
+    }
+    const quoteOverlap = tokenOverlapRatio(chunkContent, candidateQuote);
+    if (quoteOverlap >= 0.7) {
+      return true;
+    }
+    // If quote was fabricated and neither supportsClaim nor inline context aligns strongly, reject
+    if (supportsClaim && tokenOverlapRatio(chunkContent, supportsClaim) >= 0.55) {
+      return true;
+    }
+    return false;
+  }
+
+  if (supportsClaim && supportsClaim.trim().length >= 8) {
+    return tokenOverlapRatio(chunkContent, supportsClaim) >= 0.45;
+  }
+
+  return inlineReferenced;
+}
+
+/**
+ * Extracts the best matching verbatim sentence/window from `chunkContent` for highlight precision.
+ */
+function buildVerifiedExcerpt(
+  chunkContent: string,
+  candidateQuote?: string,
+  supportsClaim?: string,
+  question?: string
+): string {
   const cleanChunk = chunkContent.trim();
   if (candidateQuote) {
     const cleanQuote = candidateQuote.trim();
@@ -31,7 +106,44 @@ function buildVerifiedExcerpt(chunkContent: string, candidateQuote?: string): st
       return cleanQuote.slice(0, 320);
     }
   }
+
+  const probeText = [supportsClaim, question].filter(Boolean).join(" ").trim();
+  if (probeText) {
+    const sentences = cleanChunk
+      .split(/(?<=[.!?])\s+|\r?\n+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 16);
+    if (sentences.length > 1) {
+      let bestSentence = sentences[0]!;
+      let bestScore = -1;
+      for (const s of sentences) {
+        const overlap = tokenOverlapRatio(s, probeText);
+        if (overlap > bestScore) {
+          bestScore = overlap;
+          bestSentence = s;
+        }
+      }
+      if (bestScore > 0) {
+        return bestSentence.length <= 300
+          ? bestSentence
+          : `${bestSentence.slice(0, 297).trimEnd()}...`;
+      }
+    }
+  }
+
   return cleanChunk.length <= 280 ? cleanChunk : `${cleanChunk.slice(0, 277).trimEnd()}...`;
+}
+
+function collectReferencedEvidenceHandles(answerText: string): Set<string> {
+  const refs = new Set<string>();
+  const matches = answerText.match(/\[((?:\s*E\d+\s*,?\s*)+)\]/gi) ?? [];
+  for (const block of matches) {
+    const handles = block.match(/E\d+/gi) ?? [];
+    for (const h of handles) {
+      refs.add(h.toUpperCase());
+    }
+  }
+  return refs;
 }
 
 export class RagService {
@@ -55,7 +167,38 @@ export class RagService {
     return out.response;
   }
 
+  private async resolveFollowupSearchQuery(
+    normalizedQuestion: string,
+    history: ReadonlyArray<{ role: "user" | "assistant"; content: string }>
+  ): Promise<string> {
+    const heuristicFallback = buildHeuristicFollowupQuery(normalizedQuestion, history);
+    try {
+      const rewrite = await this.llmProvider.complete({
+        messages: buildFollowupRewritePrompt(normalizedQuestion, history),
+        temperature: 0,
+        maxTokens: 100,
+        responseFormat: "text",
+      });
+      const candidate = normalizeUserQuery(rewrite.content)
+        .replace(/^["'`]+|["'`]+$/g, "")
+        .trim();
+      // Reject JSON/structured/empty outputs so mock or malformed rewrites fall back cleanly
+      if (
+        candidate.length >= 4 &&
+        candidate.length <= 260 &&
+        !candidate.startsWith("{") &&
+        !candidate.startsWith("[")
+      ) {
+        return candidate;
+      }
+    } catch {
+      // Non-fatal: deterministic follow-up topic expansion handles retrieval reliably
+    }
+    return heuristicFallback;
+  }
+
   async askQuestion(userId: string, req: RagAskRequest): Promise<RagAskResponse> {
+    const normalizedQuestion = normalizeUserQuery(req.question);
     let scopedDocIds = req.documentIds;
     let history: Array<{ role: "user" | "assistant"; content: string }> = [];
 
@@ -73,9 +216,16 @@ export class RagService {
       history = recent;
     }
 
+    const retrievalQuery =
+      history.length > 0 && needsConversationContext(normalizedQuestion)
+        ? await this.resolveFollowupSearchQuery(normalizedQuestion, history)
+        : normalizedQuestion;
+
+    const queryIntent = classifyQueryIntent(normalizedQuestion);
+
     const retrieval = await this.retrievalService.retrieveEvidence({
       userId,
-      question: req.question,
+      question: retrievalQuery,
       documentIds: scopedDocIds,
       topK: req.topK,
     });
@@ -97,7 +247,7 @@ export class RagService {
         userId,
         conversationId: req.conversationId,
         selectedDocumentIds: selectedDocIdsForSave,
-        question: retrieval.response.query,
+        question: normalizedQuestion,
         answer,
         evidenceStatus: "insufficient",
         insufficientEvidence: true,
@@ -105,6 +255,8 @@ export class RagService {
         promptInjectionDetected: false,
         retrievalMetadata: {
           stage: "pre_llm_gate",
+          retrievalQuery,
+          intent: queryIntent,
           matchedAnchors: retrieval.selection.matchedAnchors,
           missingAnchors: retrieval.selection.missingAnchors,
           candidateCount: retrieval.response.evidence.length,
@@ -137,15 +289,17 @@ export class RagService {
     }
 
     const prompt = buildGroundedRagPrompt({
-      question: retrieval.response.query,
+      question: normalizedQuestion,
       evidence: retrieval.response.evidence,
       history,
+      intent: queryIntent,
+      adjacentContextByChunkId: retrieval.adjacentContextByChunkId,
     });
 
     const completion = await this.llmProvider.complete({
       messages: prompt.messages,
-      temperature: 0.1,
-      maxTokens: 1200,
+      temperature: 0.15,
+      maxTokens: 2400,
       responseFormat: "json",
     });
 
@@ -161,10 +315,13 @@ export class RagService {
       );
     }
 
-    // Verify citations strictly against the retrieved candidate handles
+    // Claim-level citation verification strictly against retrieved candidate handles & primary chunks
+    const referencedInAnswer = collectReferencedEvidenceHandles(parsed.answer);
+    const hasInlineCitations = referencedInAnswer.size > 0;
     const handleToNumber = new Map<string, number>();
     const seenChunkIds = new Set<string>();
     const verifiedCitations: CitationReference[] = [];
+    const questionAnchors = extractQueryAnchors(retrievalQuery);
 
     for (const rawCite of parsed.citations) {
       const handle = rawCite.evidenceId.trim().toUpperCase();
@@ -172,6 +329,38 @@ export class RagService {
       if (!matchedChunk) {
         // Drop hallucinated or out-of-scope evidence handle
         continue;
+      }
+
+      const inlineReferenced = referencedInAnswer.has(handle);
+      if (hasInlineCitations && !inlineReferenced) {
+        // Prune unreferenced citations unless they directly align with the generated answer
+        const answerSupport = tokenOverlapRatio(
+          matchedChunk.content,
+          rawCite.supportsClaim ?? parsed.answer
+        );
+        if (answerSupport < 0.35) {
+          continue;
+        }
+      }
+
+      const grounded = isCitationGroundedInChunk(
+        matchedChunk.content,
+        rawCite.quote,
+        rawCite.supportsClaim,
+        inlineReferenced || !hasInlineCitations
+      );
+      if (!grounded) {
+        continue;
+      }
+
+      // If no specific quote/claim was given, ensure at least minimal semantic/lexical relevance to question
+      if (!rawCite.quote && !rawCite.supportsClaim && questionAnchors.meaningfulTerms.length > 0) {
+        const hasAnyQuestionRelevance =
+          (matchedChunk.vectorSimilarity ?? matchedChunk.combinedScore) >= 0.2 ||
+          tokenOverlapRatio(matchedChunk.content, retrievalQuery) > 0;
+        if (!hasAnyQuestionRelevance) {
+          continue;
+        }
       }
 
       if (seenChunkIds.has(matchedChunk.chunkId)) {
@@ -199,7 +388,12 @@ export class RagService {
         pageNumber: matchedChunk.pageNumber,
         sourceLocation: matchedChunk.sourceLocation,
         sourceLabel: matchedChunk.sourceLabel,
-        excerpt: buildVerifiedExcerpt(matchedChunk.content, rawCite.quote),
+        excerpt: buildVerifiedExcerpt(
+          matchedChunk.content,
+          rawCite.quote,
+          rawCite.supportsClaim,
+          retrievalQuery
+        ),
         score: matchedChunk.combinedScore,
       });
     }
@@ -208,12 +402,14 @@ export class RagService {
     let finalAnswer = parsed.answer
       .replace(/\[((?:\s*E\d+\s*,?\s*)+)\]/gi, (_full, inner: string) => {
         const handles = inner.match(/E\d+/gi) ?? [];
-        return handles
-          .map((h) => {
-            const num = handleToNumber.get(h.toUpperCase());
-            return num ? `[${num}]` : "";
-          })
-          .join("");
+        const resolvedNums = [
+          ...new Set(
+            handles
+              .map((h) => handleToNumber.get(h.toUpperCase()))
+              .filter((num): num is number => typeof num === "number")
+          ),
+        ];
+        return resolvedNums.map((n) => `[${n}]`).join("");
       })
       .replace(/\[\s*\]/g, "");
 
@@ -240,7 +436,7 @@ export class RagService {
       userId,
       conversationId: req.conversationId,
       selectedDocumentIds: selectedDocIdsForSave,
-      question: retrieval.response.query,
+      question: normalizedQuestion,
       answer: finalAnswer.trim(),
       evidenceStatus: finalStatus,
       insufficientEvidence,
@@ -248,6 +444,8 @@ export class RagService {
       promptInjectionDetected: prompt.promptInjectionSignalsDetected,
       retrievalMetadata: {
         stage: "grounded_llm",
+        retrievalQuery,
+        intent: queryIntent,
         matchedAnchors: retrieval.selection.matchedAnchors,
         candidateCount: retrieval.response.evidence.length,
         verifiedCitationCount: verifiedCitations.length,
@@ -262,6 +460,7 @@ export class RagService {
         evidenceStatus: finalStatus,
         citationCount: verifiedCitations.length,
         promptInjectionSignalsDetected: prompt.promptInjectionSignalsDetected,
+        intent: queryIntent,
         model: completion.model,
       },
       "Grounded RAG answer generated and persisted"

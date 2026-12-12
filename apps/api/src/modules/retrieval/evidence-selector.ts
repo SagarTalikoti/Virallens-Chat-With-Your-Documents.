@@ -1,5 +1,5 @@
 import type { RetrievedEvidenceChunk } from "@virallens/shared";
-import { extractQueryAnchors } from "./query-processor.js";
+import { extractQueryAnchors, hasWordBoundaryMatch } from "./query-processor.js";
 import type {
   EvidenceSelectionResult,
   RawHybridCandidate,
@@ -36,7 +36,7 @@ export function mergeAndDeduplicateCandidates(
     const normalizedRrf = c.rrfScore / maxRrf;
     const combinedScore =
       rerankScore !== null
-        ? Number((normalizedRrf * 0.55 + rerankScore * 0.45).toFixed(6))
+        ? Number((normalizedRrf * 0.5 + rerankScore * 0.5).toFixed(6))
         : Number(normalizedRrf.toFixed(6));
 
     return {
@@ -94,8 +94,7 @@ export function mergeAndDeduplicateCandidates(
 
 /**
  * Multi-signal evidence gate combining semantic similarity, dual-branch (dense + lexical)
- * agreement, meaningful keyword coverage, and rare-anchor presence rather than relying solely
- * on an arbitrary similarity cutoff.
+ * agreement, word-boundary keyword coverage, rare-anchor presence, and query-intent diversity.
  */
 export function selectEvidence(input: {
   query: string;
@@ -118,15 +117,27 @@ export function selectEvidence(input: {
   const perDocCount = new Map<string, number>();
   const filtered: RetrievedEvidenceChunk[] = [];
 
+  const candidatePoolLimit =
+    anchors.intent === "summary" || anchors.intent === "comparison"
+      ? Math.max(input.topK * 2, input.topK + 4)
+      : input.topK;
+
   for (const c of input.candidates) {
     const sim = c.vectorSimilarity;
     const hayLower = `${c.sectionTitle ?? ""} ${c.content}`.toLowerCase();
-    const matchedTerms = anchors.meaningfulTerms.filter((t) => hayLower.includes(t)).length;
+    const matchedTerms = anchors.meaningfulTerms.filter((t) =>
+      hasWordBoundaryMatch(hayLower, t)
+    ).length;
     const termCoverage =
       anchors.meaningfulTerms.length > 0 ? matchedTerms / anchors.meaningfulTerms.length : 0;
 
-    // Candidate must show either semantic similarity above floor or meaningful lexical match
-    const semanticPass = sim !== null && sim >= input.minVectorSimilarity;
+    // For broad summary queries with few specific keywords, allow semantic retrieval above a relaxed floor
+    const effectiveSimFloor =
+      anchors.intent === "summary"
+        ? Math.max(0.2, input.minVectorSimilarity - 0.06)
+        : input.minVectorSimilarity;
+
+    const semanticPass = sim !== null && sim >= effectiveSimFloor;
     const strongLexicalPass = c.lexicalRank !== null && termCoverage >= 0.34;
     if (!semanticPass && !strongLexicalPass) {
       continue;
@@ -138,12 +149,24 @@ export function selectEvidence(input: {
     }
     perDocCount.set(c.documentId, docSeen + 1);
     filtered.push(c);
-    if (filtered.length >= input.topK) {
+    if (filtered.length >= candidatePoolLimit) {
       break;
     }
   }
 
   if (filtered.length === 0) {
+    // Graceful fallback ONLY for broad summary queries when semantic candidates exist
+    if (anchors.intent === "summary" && input.candidates.length > 0) {
+      const summaryFallback = input.candidates.slice(0, Math.min(input.topK, 4));
+      return {
+        sufficient: true,
+        selected: summaryFallback,
+        reasons: [],
+        matchedAnchors: [],
+        missingAnchors: [],
+      };
+    }
+
     return {
       sufficient: false,
       selected: [],
@@ -155,35 +178,59 @@ export function selectEvidence(input: {
     };
   }
 
+  // Spread summary / multi-section queries across distinct pages/sections when possible
+  let orderedSelected = filtered;
+  if ((anchors.intent === "summary" || anchors.intent === "comparison") && filtered.length > 2) {
+    const seenPageBucket = new Set<string>();
+    const diverseFirst: RetrievedEvidenceChunk[] = [];
+    const remaining: RetrievedEvidenceChunk[] = [];
+    for (const c of filtered) {
+      const bucket = `${c.documentId}:${c.pageNumber}`;
+      if (!seenPageBucket.has(bucket)) {
+        seenPageBucket.add(bucket);
+        diverseFirst.push(c);
+      } else {
+        remaining.push(c);
+      }
+    }
+    orderedSelected = [...diverseFirst, ...remaining].slice(0, input.topK);
+  }
+
   // Evaluate multi-signal confidence across selected evidence
-  const combinedHaystack = filtered
+  const combinedHaystack = orderedSelected
     .map((c) => `${c.documentTitle} ${c.sectionTitle ?? ""} ${c.content}`)
     .join(" ")
     .toLowerCase();
 
-  const matchedAnchors = anchors.rareAnchors.filter((a) => combinedHaystack.includes(a));
-  const missingAnchors = anchors.rareAnchors.filter((a) => !combinedHaystack.includes(a));
+  const matchedAnchors = anchors.rareAnchors.filter((a) =>
+    hasWordBoundaryMatch(combinedHaystack, a)
+  );
+  const missingAnchors = anchors.rareAnchors.filter(
+    (a) => !hasWordBoundaryMatch(combinedHaystack, a)
+  );
 
   const matchedMeaningful = anchors.meaningfulTerms.filter((t) =>
-    combinedHaystack.includes(t)
+    hasWordBoundaryMatch(combinedHaystack, t)
   ).length;
   const overallTermCoverage =
     anchors.meaningfulTerms.length > 0 ? matchedMeaningful / anchors.meaningfulTerms.length : 0;
 
-  const top = filtered[0]!;
-  const maxSim = Math.max(...filtered.map((c) => c.vectorSimilarity ?? 0));
-  const hasDualConsensus = filtered.some((c) => c.vectorRank !== null && c.lexicalRank !== null);
+  const top = orderedSelected[0]!;
+  const maxSim = Math.max(...orderedSelected.map((c) => c.vectorSimilarity ?? 0));
+  const hasDualConsensus = orderedSelected.some(
+    (c) => c.vectorRank !== null && c.lexicalRank !== null
+  );
 
   const reasons: string[] = [];
 
-  // Critical anchor check: e.g. user asks about 2029 or INV-999 when documents only discuss 2026
+  // Critical anchor check: e.g. user asks about 2029 or MarsCorp when documents only discuss 2026
   if (anchors.rareAnchors.length > 0 && matchedAnchors.length === 0 && maxSim < 0.72) {
     reasons.push(
       `None of the key query identifiers (${missingAnchors.slice(0, 4).join(", ")}) appeared in the selected documents.`
     );
     return {
       sufficient: false,
-      selected: filtered.slice(0, 3),
+      selected: orderedSelected.slice(0, 3),
       reasons,
       matchedAnchors,
       missingAnchors,
@@ -191,9 +238,10 @@ export function selectEvidence(input: {
   }
 
   const strongConfidence =
+    anchors.intent === "summary" ||
     (hasDualConsensus &&
       (maxSim >= input.minVectorSimilarity * 0.85 || overallTermCoverage >= 0.4)) ||
-    maxSim >= Math.max(0.42, input.minVectorSimilarity + 0.12) ||
+    maxSim >= Math.max(0.36, input.minVectorSimilarity + 0.06) ||
     (top.lexicalRank !== null && overallTermCoverage >= 0.5);
 
   if (!strongConfidence) {
@@ -202,7 +250,7 @@ export function selectEvidence(input: {
     );
     return {
       sufficient: false,
-      selected: filtered,
+      selected: orderedSelected,
       reasons,
       matchedAnchors,
       missingAnchors,
@@ -211,7 +259,7 @@ export function selectEvidence(input: {
 
   return {
     sufficient: true,
-    selected: filtered,
+    selected: orderedSelected,
     reasons: [],
     matchedAnchors,
     missingAnchors,

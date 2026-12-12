@@ -15,6 +15,7 @@ import type {
 export interface RetrievalExecutionOutput {
   response: RetrieveEvidenceResponse;
   selection: EvidenceSelectionResult;
+  adjacentContextByChunkId?: Map<string, string>;
   readyDocumentCount: number;
   nonReadyDocuments: Array<{
     id: string;
@@ -147,6 +148,13 @@ export class HybridRetrievalService {
       );
     }
 
+    const adjacentContextByChunkId =
+      selection.sufficient &&
+      selection.selected.length > 0 &&
+      typeof this.repo.loadAdjacentContextForChunks === "function"
+        ? await this.repo.loadAdjacentContextForChunks(input.userId, selection.selected)
+        : new Map<string, string>();
+
     this.logger.info(
       {
         userId: input.userId,
@@ -155,6 +163,7 @@ export class HybridRetrievalService {
         selectedCount: selection.selected.length,
         sufficient: selection.sufficient,
         usedVectorBranch: Boolean(queryVectorLiteral),
+        intent: anchors.intent,
       },
       "Hybrid retrieval completed"
     );
@@ -168,6 +177,7 @@ export class HybridRetrievalService {
         evidence: selection.selected,
       },
       selection,
+      adjacentContextByChunkId,
       readyDocumentCount: ownership.readyDocumentCount,
       nonReadyDocuments: ownership.nonReadyDocuments,
       authorizedDocumentIds: ownership.authorizedDocumentIds,

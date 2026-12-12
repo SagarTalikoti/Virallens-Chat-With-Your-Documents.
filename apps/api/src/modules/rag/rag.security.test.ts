@@ -210,4 +210,169 @@ describe("RAG security, citation verification, and failure guards (Stage 12)", (
     expect(out.citations).toEqual([]);
     expect(out.answer).toContain(INSUFFICIENT_EVIDENCE_MESSAGE);
   });
+
+  it("verifies claim-level citations, prunes mismatched quotes/unreferenced chunks, and renumbers cleanly", async () => {
+    const unrelatedTableChunk = makeChunk({
+      chunkId: "00000000-0000-4000-8000-000000000301",
+      pageNumber: 2,
+      content: "| Tool | Category |\n| --- | --- |\n| TrackBot | Price monitoring SaaS |",
+    });
+    const definitionChunk = makeChunk({
+      chunkId: "00000000-0000-4000-8000-000000000302",
+      pageNumber: 5,
+      content:
+        "E-commerce price monitoring tracks competitor catalog prices across storefronts in real time.",
+      sourceLocation: { kind: "page", pageNumber: 5 },
+      sourceLabel: "Page 5",
+    });
+
+    const retrievalService = {
+      retrieveEvidence: vi.fn().mockResolvedValue({
+        response: {
+          query: "What is e-commerce price monitoring?",
+          evidenceStatus: "sufficient",
+          insufficientEvidence: false,
+          limitations: [],
+          evidence: [unrelatedTableChunk, definitionChunk],
+        },
+        selection: {
+          sufficient: true,
+          selected: [unrelatedTableChunk, definitionChunk],
+          reasons: [],
+          matchedAnchors: [],
+          missingAnchors: [],
+        },
+        adjacentContextByChunkId: new Map([
+          [definitionChunk.chunkId, "Preceding context: ...Dynamic Pricing Overview"],
+        ]),
+        readyDocumentCount: 1,
+        nonReadyDocuments: [],
+        authorizedDocumentIds: [definitionChunk.documentId],
+      }),
+    } as unknown as HybridRetrievalService;
+
+    const llm: LlmProvider = {
+      providerName: "gemini",
+      modelName: "gemini-2.5-flash",
+      complete: vi.fn().mockResolvedValue({
+        model: "gemini-2.5-flash",
+        content: JSON.stringify({
+          answer:
+            "E-commerce price monitoring tracks competitor catalog prices across storefronts in real time [E2].",
+          evidenceStatus: "sufficient",
+          citations: [
+            {
+              evidenceId: "E1",
+              quote: "This quote was fabricated and is not in E1 at all",
+              supportsClaim: "Market share rose 80%",
+            },
+            {
+              evidenceId: "E2",
+              quote: "tracks competitor catalog prices across storefronts in real time",
+              supportsClaim: "Definition of e-commerce price monitoring",
+            },
+          ],
+          limitations: [],
+        }),
+      }),
+    };
+
+    const service = new RagService(createStubRepo(), retrievalService, llm, logger);
+    const out = await service.askQuestion("user_2alice01", {
+      question: "What is e-commerce price monitoring?",
+    });
+
+    expect(out.citations).toHaveLength(1);
+    expect(out.citations[0]?.chunkId).toBe(definitionChunk.chunkId);
+    expect(out.citations[0]?.citationNumber).toBe(1);
+    expect(out.citations[0]?.pageNumber).toBe(5);
+    expect(out.answer).toContain("[1]");
+    expect(out.answer).not.toContain("[2]");
+  });
+
+  it("contextualizes follow-up questions using prior conversation history before retrieval", async () => {
+    const chunk = makeChunk({
+      pageNumber: 7,
+      content:
+        "Primary risks of price monitoring include IP rate-limiting and stale competitor feeds.",
+      sourceLocation: { kind: "page", pageNumber: 7 },
+      sourceLabel: "Page 7",
+    });
+
+    const retrieveMock = vi.fn().mockResolvedValue({
+      response: {
+        query: "What are the risks of price monitoring?",
+        evidenceStatus: "sufficient",
+        insufficientEvidence: false,
+        limitations: [],
+        evidence: [chunk],
+      },
+      selection: {
+        sufficient: true,
+        selected: [chunk],
+        reasons: [],
+        matchedAnchors: [],
+        missingAnchors: [],
+      },
+      readyDocumentCount: 1,
+      nonReadyDocuments: [],
+      authorizedDocumentIds: [chunk.documentId],
+    });
+
+    const repo = createStubRepo();
+    (repo.findConversationForUser as ReturnType<typeof vi.fn>).mockResolvedValue({
+      id: "00000000-0000-4000-8000-000000000901",
+      documentId: chunk.documentId,
+      selectedDocumentIds: [chunk.documentId],
+      title: "Price Monitoring",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+    (repo.loadRecentMessages as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { role: "user", content: "What is e-commerce price monitoring?" },
+      { role: "assistant", content: "It tracks competitor prices across storefronts." },
+    ]);
+
+    const llmComplete = vi
+      .fn()
+      .mockResolvedValueOnce({
+        model: "gemini-2.5-flash",
+        content: "What are the risks of e-commerce price monitoring?",
+      })
+      .mockResolvedValueOnce({
+        model: "gemini-2.5-flash",
+        content: JSON.stringify({
+          answer: "Key risks include IP rate-limiting and stale competitor feeds [E1].",
+          evidenceStatus: "sufficient",
+          citations: [
+            {
+              evidenceId: "E1",
+              quote: "IP rate-limiting and stale competitor feeds",
+            },
+          ],
+          limitations: [],
+        }),
+      });
+
+    const service = new RagService(
+      repo,
+      { retrieveEvidence: retrieveMock } as unknown as HybridRetrievalService,
+      { providerName: "gemini", modelName: "gemini-2.5-flash", complete: llmComplete },
+      logger
+    );
+
+    const out = await service.askQuestion("user_2alice01", {
+      conversationId: "00000000-0000-4000-8000-000000000901",
+      question: "What are its risks?",
+    });
+
+    expect(retrieveMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        question: "What are the risks of e-commerce price monitoring?",
+      })
+    );
+    expect(out.citations).toHaveLength(1);
+    expect(out.citations[0]?.pageNumber).toBe(7);
+    expect(out.answer).toContain("[1]");
+  });
 });
