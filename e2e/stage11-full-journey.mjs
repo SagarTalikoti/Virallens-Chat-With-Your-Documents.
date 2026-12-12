@@ -575,7 +575,10 @@ async function main() {
     if (workerTimer) clearInterval(workerTimer);
     if (browser) await browser.close().catch(() => undefined);
     if (nextProc && !nextProc.killed) nextProc.kill("SIGTERM");
-    if (apiServer) await new Promise((r) => apiServer.close(() => r()));
+    if (apiServer) {
+      apiServer.closeAllConnections?.();
+      await new Promise((r) => apiServer.close(() => r()));
+    }
     await fs.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
     if (testPool) await testPool.end().catch(() => undefined);
     await adminPool
