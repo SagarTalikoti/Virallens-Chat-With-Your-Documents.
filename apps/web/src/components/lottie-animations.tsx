@@ -4,10 +4,9 @@ import dynamic from "next/dynamic";
 import type { LottieProps } from "lottie-react";
 import { useEffect, useState } from "react";
 
-const Lottie = dynamic<LottieProps>(
-  () => import("lottie-react").then((mod) => mod.Lottie),
-  { ssr: false }
-);
+const Lottie = dynamic<LottieProps>(() => import("lottie-react").then((mod) => mod.Lottie), {
+  ssr: false,
+});
 
 function useReducedMotion(): boolean {
   const [reduced, setReduced] = useState(false);
@@ -115,8 +114,20 @@ const UPLOAD_DROP_ANIMATION = {
       shapes: [
         makeGroup("Badge", [
           { ty: "el", d: 1, s: { a: 0, k: [22, 22] }, p: { a: 0, k: [0, 0] }, nm: "Circle" },
-          { ty: "st", c: { a: 0, k: [1, 1, 1, 1] }, o: { a: 0, k: 100 }, w: { a: 0, k: 2.5 }, nm: "Stroke" },
-          { ty: "fl", c: { a: 0, k: [0.09, 0.13, 0.21, 1] }, o: { a: 0, k: 100 }, r: 1, nm: "Fill" },
+          {
+            ty: "st",
+            c: { a: 0, k: [1, 1, 1, 1] },
+            o: { a: 0, k: 100 },
+            w: { a: 0, k: 2.5 },
+            nm: "Stroke",
+          },
+          {
+            ty: "fl",
+            c: { a: 0, k: [0.09, 0.13, 0.21, 1] },
+            o: { a: 0, k: 100 },
+            r: 1,
+            nm: "Fill",
+          },
         ]),
       ],
       ip: 0,
@@ -140,12 +151,51 @@ const UPLOAD_DROP_ANIMATION = {
       },
       shapes: [
         makeGroup("Lines", [
-          { ty: "rc", d: 1, s: { a: 0, k: [22, 4] }, p: { a: 0, k: [0, 0] }, r: { a: 0, k: 2 }, nm: "Line1" },
-          { ty: "fl", c: { a: 0, k: [0.95, 0.27, 0.38, 1] }, o: { a: 0, k: 100 }, r: 1, nm: "RedFill" },
-          { ty: "rc", d: 1, s: { a: 0, k: [18, 3.5] }, p: { a: 0, k: [-2, 10] }, r: { a: 0, k: 2 }, nm: "Line2" },
-          { ty: "fl", c: { a: 0, k: [0.78, 0.82, 0.9, 1] }, o: { a: 0, k: 100 }, r: 1, nm: "GrayFill" },
-          { ty: "rc", d: 1, s: { a: 0, k: [14, 3.5] }, p: { a: 0, k: [-4, 18] }, r: { a: 0, k: 2 }, nm: "Line3" },
-          { ty: "fl", c: { a: 0, k: [0.85, 0.88, 0.94, 1] }, o: { a: 0, k: 100 }, r: 1, nm: "GrayFill2" },
+          {
+            ty: "rc",
+            d: 1,
+            s: { a: 0, k: [22, 4] },
+            p: { a: 0, k: [0, 0] },
+            r: { a: 0, k: 2 },
+            nm: "Line1",
+          },
+          {
+            ty: "fl",
+            c: { a: 0, k: [0.95, 0.27, 0.38, 1] },
+            o: { a: 0, k: 100 },
+            r: 1,
+            nm: "RedFill",
+          },
+          {
+            ty: "rc",
+            d: 1,
+            s: { a: 0, k: [18, 3.5] },
+            p: { a: 0, k: [-2, 10] },
+            r: { a: 0, k: 2 },
+            nm: "Line2",
+          },
+          {
+            ty: "fl",
+            c: { a: 0, k: [0.78, 0.82, 0.9, 1] },
+            o: { a: 0, k: 100 },
+            r: 1,
+            nm: "GrayFill",
+          },
+          {
+            ty: "rc",
+            d: 1,
+            s: { a: 0, k: [14, 3.5] },
+            p: { a: 0, k: [-4, 18] },
+            r: { a: 0, k: 2 },
+            nm: "Line3",
+          },
+          {
+            ty: "fl",
+            c: { a: 0, k: [0.85, 0.88, 0.94, 1] },
+            o: { a: 0, k: 100 },
+            r: 1,
+            nm: "GrayFill2",
+          },
         ]),
       ],
       ip: 0,
@@ -169,8 +219,21 @@ const UPLOAD_DROP_ANIMATION = {
       },
       shapes: [
         makeGroup("Sheet", [
-          { ty: "rc", d: 1, s: { a: 0, k: [46, 56] }, p: { a: 0, k: [0, 0] }, r: { a: 0, k: 9 }, nm: "Rect" },
-          { ty: "st", c: { a: 0, k: [0.86, 0.88, 0.94, 1] }, o: { a: 0, k: 100 }, w: { a: 0, k: 2 }, nm: "Stroke" },
+          {
+            ty: "rc",
+            d: 1,
+            s: { a: 0, k: [46, 56] },
+            p: { a: 0, k: [0, 0] },
+            r: { a: 0, k: 9 },
+            nm: "Rect",
+          },
+          {
+            ty: "st",
+            c: { a: 0, k: [0.86, 0.88, 0.94, 1] },
+            o: { a: 0, k: 100 },
+            w: { a: 0, k: 2 },
+            nm: "Stroke",
+          },
           { ty: "fl", c: { a: 0, k: [1, 1, 1, 1] }, o: { a: 0, k: 100 }, r: 1, nm: "Fill" },
         ]),
       ],
@@ -195,7 +258,14 @@ const UPLOAD_DROP_ANIMATION = {
       },
       shapes: [
         makeGroup("BackLeft", [
-          { ty: "rc", d: 1, s: { a: 0, k: [36, 46] }, p: { a: 0, k: [0, 0] }, r: { a: 0, k: 8 }, nm: "Rect" },
+          {
+            ty: "rc",
+            d: 1,
+            s: { a: 0, k: [36, 46] },
+            p: { a: 0, k: [0, 0] },
+            r: { a: 0, k: 8 },
+            nm: "Rect",
+          },
           { ty: "fl", c: { a: 0, k: [0.85, 0.94, 0.9, 1] }, o: { a: 0, k: 100 }, r: 1, nm: "Fill" },
         ]),
       ],
@@ -220,8 +290,21 @@ const UPLOAD_DROP_ANIMATION = {
       },
       shapes: [
         makeGroup("BackRight", [
-          { ty: "rc", d: 1, s: { a: 0, k: [36, 46] }, p: { a: 0, k: [0, 0] }, r: { a: 0, k: 8 }, nm: "Rect" },
-          { ty: "fl", c: { a: 0, k: [0.91, 0.89, 0.99, 1] }, o: { a: 0, k: 100 }, r: 1, nm: "Fill" },
+          {
+            ty: "rc",
+            d: 1,
+            s: { a: 0, k: [36, 46] },
+            p: { a: 0, k: [0, 0] },
+            r: { a: 0, k: 8 },
+            nm: "Rect",
+          },
+          {
+            ty: "fl",
+            c: { a: 0, k: [0.91, 0.89, 0.99, 1] },
+            o: { a: 0, k: 100 },
+            r: 1,
+            nm: "Fill",
+          },
         ]),
       ],
       ip: 0,
@@ -331,7 +414,13 @@ const PREPARING_DOC_ANIMATION = {
       shapes: [
         makeGroup("Track", [
           { ty: "el", d: 1, s: { a: 0, k: [76, 76] }, p: { a: 0, k: [0, 0] }, nm: "Circle" },
-          { ty: "st", c: { a: 0, k: [0.9, 0.92, 0.98, 1] }, o: { a: 0, k: 100 }, w: { a: 0, k: 5 }, nm: "Stroke" },
+          {
+            ty: "st",
+            c: { a: 0, k: [0.9, 0.92, 0.98, 1] },
+            o: { a: 0, k: 100 },
+            w: { a: 0, k: 5 },
+            nm: "Stroke",
+          },
         ]),
       ],
       ip: 0,
@@ -355,8 +444,21 @@ const PREPARING_DOC_ANIMATION = {
       },
       shapes: [
         makeGroup("Page", [
-          { ty: "rc", d: 1, s: { a: 0, k: [28, 36] }, p: { a: 0, k: [0, 0] }, r: { a: 0, k: 6 }, nm: "Rect" },
-          { ty: "st", c: { a: 0, k: [0.39, 0.4, 0.95, 1] }, o: { a: 0, k: 90 }, w: { a: 0, k: 2 }, nm: "Stroke" },
+          {
+            ty: "rc",
+            d: 1,
+            s: { a: 0, k: [28, 36] },
+            p: { a: 0, k: [0, 0] },
+            r: { a: 0, k: 6 },
+            nm: "Rect",
+          },
+          {
+            ty: "st",
+            c: { a: 0, k: [0.39, 0.4, 0.95, 1] },
+            o: { a: 0, k: 90 },
+            w: { a: 0, k: 2 },
+            nm: "Stroke",
+          },
           { ty: "fl", c: { a: 0, k: [0.39, 0.4, 0.95, 1] }, o: { a: 0, k: 16 }, r: 1, nm: "Fill" },
         ]),
       ],
@@ -408,10 +510,38 @@ const THINKING_DOTS_ANIMATION = {
         p: {
           a: 1,
           k: [
-            { t: 0, s: [xPos, 14, 0], i: { x: 0.42, y: 1 }, o: { x: 0.58, y: 0 }, ti: [0, 0, 0], to: [0, 0, 0] },
-            { t: t0, s: [xPos, 14, 0], i: { x: 0.42, y: 1 }, o: { x: 0.58, y: 0 }, ti: [0, 0, 0], to: [0, 0, 0] },
-            { t: t1, s: [xPos, 8, 0], i: { x: 0.42, y: 1 }, o: { x: 0.58, y: 0 }, ti: [0, 0, 0], to: [0, 0, 0] },
-            { t: t2, s: [xPos, 14, 0], i: { x: 0.42, y: 1 }, o: { x: 0.58, y: 0 }, ti: [0, 0, 0], to: [0, 0, 0] },
+            {
+              t: 0,
+              s: [xPos, 14, 0],
+              i: { x: 0.42, y: 1 },
+              o: { x: 0.58, y: 0 },
+              ti: [0, 0, 0],
+              to: [0, 0, 0],
+            },
+            {
+              t: t0,
+              s: [xPos, 14, 0],
+              i: { x: 0.42, y: 1 },
+              o: { x: 0.58, y: 0 },
+              ti: [0, 0, 0],
+              to: [0, 0, 0],
+            },
+            {
+              t: t1,
+              s: [xPos, 8, 0],
+              i: { x: 0.42, y: 1 },
+              o: { x: 0.58, y: 0 },
+              ti: [0, 0, 0],
+              to: [0, 0, 0],
+            },
+            {
+              t: t2,
+              s: [xPos, 14, 0],
+              i: { x: 0.42, y: 1 },
+              o: { x: 0.58, y: 0 },
+              ti: [0, 0, 0],
+              to: [0, 0, 0],
+            },
             { t: 60, s: [xPos, 14, 0] },
           ],
         },

@@ -106,8 +106,7 @@ export function DashboardOverview({
               progressPct: 100,
               stage: "failed",
               errorMessage:
-                status.errorMessage ||
-                "We could not extract readable content from this document.",
+                status.errorMessage || "We could not extract readable content from this document.",
             });
             return;
           }
@@ -262,8 +261,7 @@ export function DashboardOverview({
       await retryDocumentExtraction(docId);
       pollUntilReady(docId, uploadState.filename);
     } catch (err) {
-      const msg =
-        err instanceof ApiRequestError ? err.message : "Could not retry processing.";
+      const msg = err instanceof ApiRequestError ? err.message : "Could not retry processing.";
       setUploadState((prev) => ({
         ...prev,
         phase: "error",
@@ -300,9 +298,7 @@ export function DashboardOverview({
   }
 
   const activeDeletions = deletionJobs.filter((job) => job.status !== "completed");
-  const latestReadyDoc = initialDocuments.find(
-    (d) => d.latestVersion.processingStage === "ready"
-  );
+  const latestReadyDoc = initialDocuments.find((d) => d.latestVersion.processingStage === "ready");
 
   return (
     <div className="flex min-h-[calc(100vh-5rem)] flex-col items-center justify-center py-6">
@@ -313,7 +309,8 @@ export function DashboardOverview({
             Upload &amp; Inspect Documents
           </h1>
           <p className="mt-2 text-sm text-ink-secondary">
-            Add any PDF, spreadsheet, presentation, image, or source file to analyze it in the workspace.
+            Add any PDF, spreadsheet, presentation, image, or source file to analyze it in the
+            workspace.
           </p>
         </div>
 
@@ -447,8 +444,8 @@ export function DashboardOverview({
               {uploadState.phase === "uploading"
                 ? `Uploading (${uploadState.progressPct}%)...`
                 : uploadState.stage
-                  ? STAGE_MESSAGES[uploadState.stage] ??
-                    PROCESSING_STAGE_LABELS[uploadState.stage]
+                  ? (STAGE_MESSAGES[uploadState.stage] ??
+                    PROCESSING_STAGE_LABELS[uploadState.stage])
                   : "Preparing workspace..."}
             </p>
           </div>

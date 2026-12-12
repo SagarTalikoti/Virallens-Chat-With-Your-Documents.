@@ -23,13 +23,12 @@ describe("Stage 9 viewer highlighting & safe tokenization helpers", () => {
       "That rate schedule applies only after the initial onboarding phase.",
     ].join("\n");
 
-    const segs = splitTextByHighlight(
-      text,
-      "Enterprise SLA guarantees 99.97% uptime availability"
-    );
+    const segs = splitTextByHighlight(text, "Enterprise SLA guarantees 99.97% uptime availability");
     const highlighted = segs.filter((s) => s.highlighted).map((s) => s.text);
     expect(highlighted).toEqual(["Enterprise SLA guarantees 99.97% uptime availability"]);
-    expect(doesTextMatchHighlight(text, "Enterprise SLA guarantees 99.97% uptime availability")).toBe(true);
+    expect(
+      doesTextMatchHighlight(text, "Enterprise SLA guarantees 99.97% uptime availability")
+    ).toBe(true);
     expect(
       doesTextMatchHighlight(
         "The department strategy includes unrelated rates and billing terms.",

@@ -102,7 +102,8 @@ function PdfPageCanvas({
         if (!context) return;
 
         const viewport = page.getViewport({ scale });
-        const dpr = typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, 1.75) : 1;
+        const dpr =
+          typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, 1.75) : 1;
         canvas.width = Math.max(1, Math.floor(viewport.width * dpr));
         canvas.height = Math.max(1, Math.floor(viewport.height * dpr));
         canvas.style.width = `${Math.floor(viewport.width)}px`;
@@ -126,7 +127,7 @@ function PdfPageCanvas({
             item !== null &&
             "str" in item &&
             typeof (item as { str?: unknown }).str === "string" &&
-            ((item as { str: string }).str.trim().length > 0)
+            (item as { str: string }).str.trim().length > 0
         );
         onTextLayerStatus(pageNumber, hasText);
         onPageRendered(pageNumber);
@@ -181,12 +182,7 @@ function PdfPageCanvas({
   );
 }
 
-export function PdfViewer({
-  contentUrl,
-  documentTitle,
-  targetPage,
-  units,
-}: PdfViewerProps) {
+export function PdfViewer({ contentUrl, documentTitle, targetPage, units }: PdfViewerProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const pageElementsRef = useRef<Map<number, HTMLDivElement>>(new Map());
   const programmaticScrollLockUntil = useRef<number>(0);
@@ -227,7 +223,9 @@ export function PdfViewer({
   }, []);
 
   const handleTextLayerStatus = useCallback((pageNum: number, hasText: boolean) => {
-    setTextLayerByPage((prev) => (prev[pageNum] === hasText ? prev : { ...prev, [pageNum]: hasText }));
+    setTextLayerByPage((prev) =>
+      prev[pageNum] === hasText ? prev : { ...prev, [pageNum]: hasText }
+    );
   }, []);
 
   const navigateToPage = useCallback(
@@ -504,7 +502,9 @@ export function PdfViewer({
                 : "border-line-subtle bg-surface-page text-ink-secondary hover:text-ink-primary"
             }`}
           >
-            {fitMode === "auto" ? `Fit (${Math.round(effectiveScale * 100)}%)` : `${Math.round(effectiveScale * 100)}%`}
+            {fitMode === "auto"
+              ? `Fit (${Math.round(effectiveScale * 100)}%)`
+              : `${Math.round(effectiveScale * 100)}%`}
           </button>
           <button
             type="button"

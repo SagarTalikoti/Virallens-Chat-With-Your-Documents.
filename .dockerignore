@@ -1,8 +1,13 @@
 .git
 .github
+.kilo
+.neon
+neon.ts
+Vedio
 node_modules
 **/node_modules
 **/.next
+**/.next*
 **/dist
 .env
 .env.*

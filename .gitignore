@@ -35,10 +35,12 @@ playwright-report/
 test-results/
 blob-report/
 
-# OS & editor files
+# OS, editor & local tooling artifacts
 .DS_Store
 Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 .idea/
+.kilo/
 .neon
+Vedio/

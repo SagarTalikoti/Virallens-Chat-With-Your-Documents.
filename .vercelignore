@@ -1,4 +1,8 @@
 .git
+.kilo
+.neon
+neon.ts
+Vedio
 apps/api/dist
 apps/api/migrations
 apps/api/src

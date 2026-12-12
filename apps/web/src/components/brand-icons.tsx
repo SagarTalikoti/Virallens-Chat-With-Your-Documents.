@@ -22,7 +22,15 @@ export function ViralLensLogo({ compact = false }: { compact?: boolean }) {
         aria-hidden="true"
       >
         <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" fill="none">
-          <rect x="4" y="4" width="11" height="14" rx="2.5" stroke="currentColor" strokeWidth="1.9" />
+          <rect
+            x="4"
+            y="4"
+            width="11"
+            height="14"
+            rx="2.5"
+            stroke="currentColor"
+            strokeWidth="1.9"
+          />
           <path
             d="M11 8.5h8a1.5 1.5 0 0 1 1.5 1.5v8.5A1.5 1.5 0 0 1 19 20h-8"
             stroke="currentColor"

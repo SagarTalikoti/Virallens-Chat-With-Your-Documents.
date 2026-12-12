@@ -39,8 +39,7 @@ export function isVercelProductionEnv(env?: Record<string, string | undefined>):
     return env.VERCEL_ENV === "production" || env.NEXT_PUBLIC_VERCEL_ENV === "production";
   }
   return (
-    process.env.NEXT_PUBLIC_VERCEL_ENV === "production" ||
-    process.env.VERCEL_ENV === "production"
+    process.env.NEXT_PUBLIC_VERCEL_ENV === "production" || process.env.VERCEL_ENV === "production"
   );
 }
 
@@ -69,9 +68,7 @@ function parseApiUrl(raw: string, varName: string, disallowLocalhost: boolean): 
  */
 export function getPublicApiUrl(env?: Record<string, string | undefined>): string {
   const hosted = isVercelHostedEnv(env);
-  const raw = env
-    ? env.NEXT_PUBLIC_API_URL?.trim()
-    : process.env.NEXT_PUBLIC_API_URL?.trim();
+  const raw = env ? env.NEXT_PUBLIC_API_URL?.trim() : process.env.NEXT_PUBLIC_API_URL?.trim();
 
   if (isPlaceholder(raw)) {
     if (hosted) {
@@ -91,16 +88,12 @@ export function getPublicApiUrl(env?: Record<string, string | undefined>): strin
  */
 export function getServerApiUrl(env?: Record<string, string | undefined>): string {
   const hosted = isVercelHostedEnv(env);
-  const internalRaw = env
-    ? env.API_INTERNAL_URL?.trim()
-    : process.env.API_INTERNAL_URL?.trim();
+  const internalRaw = env ? env.API_INTERNAL_URL?.trim() : process.env.API_INTERNAL_URL?.trim();
   if (!isPlaceholder(internalRaw)) {
     return parseApiUrl(internalRaw!, "API_INTERNAL_URL", hosted);
   }
 
-  const publicRaw = env
-    ? env.NEXT_PUBLIC_API_URL?.trim()
-    : process.env.NEXT_PUBLIC_API_URL?.trim();
+  const publicRaw = env ? env.NEXT_PUBLIC_API_URL?.trim() : process.env.NEXT_PUBLIC_API_URL?.trim();
   if (!isPlaceholder(publicRaw)) {
     return parseApiUrl(publicRaw!, "NEXT_PUBLIC_API_URL", hosted);
   }

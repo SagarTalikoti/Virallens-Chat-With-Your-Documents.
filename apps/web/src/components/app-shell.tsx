@@ -20,7 +20,12 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { FileTypeBadge, ViralLensLogo } from "@/components/brand-icons";
-import { deleteDocument, getAuthToken, getDocumentDownloadEndpoint, listDocuments } from "@/lib/api-client";
+import {
+  deleteDocument,
+  getAuthToken,
+  getDocumentDownloadEndpoint,
+  listDocuments,
+} from "@/lib/api-client";
 
 interface NavItem {
   href: string;
@@ -139,10 +144,13 @@ export function AppShell({
     setOpenMenuDocId(null);
     try {
       const token = await getAuthToken();
-      const res = await fetch(getDocumentDownloadEndpoint(doc.id, doc.activeVersionId ?? undefined), {
-        credentials: "include",
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-      });
+      const res = await fetch(
+        getDocumentDownloadEndpoint(doc.id, doc.activeVersionId ?? undefined),
+        {
+          credentials: "include",
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        }
+      );
       if (!res.ok) return;
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
@@ -213,9 +221,7 @@ export function AppShell({
 
         <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
           {visibleRecentDocs.length === 0 ? (
-            <p className="px-2 py-3 text-xs text-ink-secondary/80">
-              No uploaded files yet.
-            </p>
+            <p className="px-2 py-3 text-xs text-ink-secondary/80">No uploaded files yet.</p>
           ) : (
             visibleRecentDocs.map((doc) => {
               const isSelected = activeDocumentId === doc.id && pathname.startsWith("/workspace");
@@ -255,7 +261,9 @@ export function AppShell({
                       setOpenMenuDocId((curr) => (curr === doc.id ? null : doc.id));
                     }}
                     className={`absolute right-1.5 top-2 rounded-md p-1 text-ink-secondary transition-opacity hover:bg-surface-secondary hover:text-ink-primary ${
-                      isMenuOpen ? "opacity-100 bg-surface-secondary" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                      isMenuOpen
+                        ? "opacity-100 bg-surface-secondary"
+                        : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                     }`}
                   >
                     <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />

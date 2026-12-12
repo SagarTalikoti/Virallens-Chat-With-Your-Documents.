@@ -91,7 +91,8 @@ export function SettingsPanel({ user }: { user: AuthUser }) {
             appearance={{
               elements: {
                 rootBox: "w-full",
-                cardBox: "w-full shadow-[0_8px_30px_rgba(15,23,42,0.04)] border border-slate-200/80 rounded-2xl",
+                cardBox:
+                  "w-full shadow-[0_8px_30px_rgba(15,23,42,0.04)] border border-slate-200/80 rounded-2xl",
               },
             }}
           />

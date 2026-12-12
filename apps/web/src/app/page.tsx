@@ -126,9 +126,7 @@ export default async function HomePage() {
         <section className="mt-14 grid gap-4 sm:grid-cols-3">
           <div className="rounded-xl border border-line-subtle bg-surface-page p-5">
             <FileCheck2 className="h-5 w-5 text-brand-primary" aria-hidden="true" />
-            <h2 className="mt-3 text-sm font-semibold text-ink-primary">
-              Multi-format Parsing
-            </h2>
+            <h2 className="mt-3 text-sm font-semibold text-ink-primary">Multi-format Parsing</h2>
             <p className="mt-1.5 text-xs leading-relaxed text-ink-secondary">
               Extracts structured pages, tables, slides, sheets, and OCR scans while keeping exact
               source coordinates.
@@ -137,9 +135,7 @@ export default async function HomePage() {
 
           <div className="rounded-xl border border-line-subtle bg-surface-page p-5">
             <SearchCheck className="h-5 w-5 text-brand-primary" aria-hidden="true" />
-            <h2 className="mt-3 text-sm font-semibold text-ink-primary">
-              Honest Grounded Answers
-            </h2>
+            <h2 className="mt-3 text-sm font-semibold text-ink-primary">Honest Grounded Answers</h2>
             <p className="mt-1.5 text-xs leading-relaxed text-ink-secondary">
               Combines semantic and keyword retrieval. When evidence is missing, it clearly states
               so instead of guessing.

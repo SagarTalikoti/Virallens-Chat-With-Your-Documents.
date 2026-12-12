@@ -326,8 +326,7 @@ function findAllOccurrences(haystack: string, needle: string): Array<[number, nu
     const leftChar = idx > 0 ? haystack[idx - 1]! : " ";
     const rightChar = idx + needle.length < haystack.length ? haystack[idx + needle.length]! : " ";
     const leftOk = !/[a-z0-9]/.test(needle[0]!) || !/[a-z0-9]/.test(leftChar);
-    const rightOk =
-      !/[a-z0-9]/.test(needle[needle.length - 1]!) || !/[a-z0-9]/.test(rightChar);
+    const rightOk = !/[a-z0-9]/.test(needle[needle.length - 1]!) || !/[a-z0-9]/.test(rightChar);
     if (leftOk && rightOk) {
       matches.push([idx, idx + needle.length]);
     }
@@ -359,7 +358,9 @@ function findPreciseNormRanges(normHaystack: string, normExcerpt: string): Array
     .filter((c) => {
       if (c.length < 12) return false;
       const words = extractWordSpans(c);
-      return words.filter((w) => w.isDistinctive).length >= 2 || (words.length >= 2 && /\d/.test(c));
+      return (
+        words.filter((w) => w.isDistinctive).length >= 2 || (words.length >= 2 && /\d/.test(c))
+      );
     })
     .sort((a, b) => b.length - a.length);
 
@@ -394,7 +395,9 @@ function findPreciseNormRanges(normHaystack: string, normExcerpt: string): Array
   }
 
   // Tier 3: Dense contiguous cluster of distinctive excerpt words in exact passage proximity
-  const distinctiveTarget = [...new Set(excerptWords.filter((w) => w.isDistinctive).map((w) => w.word))];
+  const distinctiveTarget = [
+    ...new Set(excerptWords.filter((w) => w.isDistinctive).map((w) => w.word)),
+  ];
   if (distinctiveTarget.length < 2) {
     return [];
   }
