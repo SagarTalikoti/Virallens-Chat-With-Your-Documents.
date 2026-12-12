@@ -37,6 +37,18 @@ describe("Vercel & Next.js frontend environment validation", () => {
         NEXT_PUBLIC_API_URL: "https://virallens-api.fly.dev/",
       })
     ).toBe("https://virallens-api.fly.dev");
+
+    const prevApiUrl = process.env.NEXT_PUBLIC_API_URL;
+    try {
+      process.env.NEXT_PUBLIC_API_URL = "https://virallens-api-47lg.onrender.com/";
+      expect(getPublicApiUrl()).toBe("https://virallens-api-47lg.onrender.com");
+    } finally {
+      if (prevApiUrl === undefined) {
+        delete process.env.NEXT_PUBLIC_API_URL;
+      } else {
+        process.env.NEXT_PUBLIC_API_URL = prevApiUrl;
+      }
+    }
   });
 
   it("enforces Clerk production live keys in Vercel production and rejects missing keys", () => {

@@ -15,20 +15,33 @@ function isPlaceholder(val: string | undefined): boolean {
  * Returns true when running inside Vercel builds or deployed Vercel preview/production runtimes.
  * Kept false for local `next dev` and local `next build`/`next start` E2E runs on localhost.
  */
-export function isVercelHostedEnv(env: Record<string, string | undefined> = process.env): boolean {
+export function isVercelHostedEnv(env?: Record<string, string | undefined>): boolean {
+  if (env) {
+    return (
+      env.VERCEL === "1" ||
+      env.VERCEL_ENV === "production" ||
+      env.VERCEL_ENV === "preview" ||
+      env.NEXT_PUBLIC_VERCEL_ENV === "production" ||
+      env.NEXT_PUBLIC_VERCEL_ENV === "preview"
+    );
+  }
   return (
-    env.VERCEL === "1" ||
-    env.VERCEL_ENV === "production" ||
-    env.VERCEL_ENV === "preview" ||
-    env.NEXT_PUBLIC_VERCEL_ENV === "production" ||
-    env.NEXT_PUBLIC_VERCEL_ENV === "preview"
+    process.env.NEXT_PUBLIC_VERCEL_ENV === "production" ||
+    process.env.NEXT_PUBLIC_VERCEL_ENV === "preview" ||
+    process.env.VERCEL === "1" ||
+    process.env.VERCEL_ENV === "production" ||
+    process.env.VERCEL_ENV === "preview"
   );
 }
 
-export function isVercelProductionEnv(
-  env: Record<string, string | undefined> = process.env
-): boolean {
-  return env.VERCEL_ENV === "production" || env.NEXT_PUBLIC_VERCEL_ENV === "production";
+export function isVercelProductionEnv(env?: Record<string, string | undefined>): boolean {
+  if (env) {
+    return env.VERCEL_ENV === "production" || env.NEXT_PUBLIC_VERCEL_ENV === "production";
+  }
+  return (
+    process.env.NEXT_PUBLIC_VERCEL_ENV === "production" ||
+    process.env.VERCEL_ENV === "production"
+  );
 }
 
 function parseApiUrl(raw: string, varName: string, disallowLocalhost: boolean): string {
@@ -51,11 +64,14 @@ function parseApiUrl(raw: string, varName: string, disallowLocalhost: boolean): 
 
 /**
  * Resolves the browser-facing Express API URL cleanly.
- * Requires a non-localhost HTTPS/HTTP URL on Vercel; defaults to http://localhost:4000 locally.
+ * Reads direct process.env.NEXT_PUBLIC_* expressions when no override object is passed
+ * so Next.js DefinePlugin statically inlines client environment variables.
  */
-export function getPublicApiUrl(env: Record<string, string | undefined> = process.env): string {
+export function getPublicApiUrl(env?: Record<string, string | undefined>): string {
   const hosted = isVercelHostedEnv(env);
-  const raw = env.NEXT_PUBLIC_API_URL?.trim();
+  const raw = env
+    ? env.NEXT_PUBLIC_API_URL?.trim()
+    : process.env.NEXT_PUBLIC_API_URL?.trim();
 
   if (isPlaceholder(raw)) {
     if (hosted) {
@@ -73,14 +89,18 @@ export function getPublicApiUrl(env: Record<string, string | undefined> = proces
  * Resolves the SSR/Server-Component Express API URL cleanly.
  * Prefers API_INTERNAL_URL, falling back to NEXT_PUBLIC_API_URL.
  */
-export function getServerApiUrl(env: Record<string, string | undefined> = process.env): string {
+export function getServerApiUrl(env?: Record<string, string | undefined>): string {
   const hosted = isVercelHostedEnv(env);
-  const internalRaw = env.API_INTERNAL_URL?.trim();
+  const internalRaw = env
+    ? env.API_INTERNAL_URL?.trim()
+    : process.env.API_INTERNAL_URL?.trim();
   if (!isPlaceholder(internalRaw)) {
     return parseApiUrl(internalRaw!, "API_INTERNAL_URL", hosted);
   }
 
-  const publicRaw = env.NEXT_PUBLIC_API_URL?.trim();
+  const publicRaw = env
+    ? env.NEXT_PUBLIC_API_URL?.trim()
+    : process.env.NEXT_PUBLIC_API_URL?.trim();
   if (!isPlaceholder(publicRaw)) {
     return parseApiUrl(publicRaw!, "NEXT_PUBLIC_API_URL", hosted);
   }
@@ -96,18 +116,18 @@ export function getServerApiUrl(env: Record<string, string | undefined> = proces
 /**
  * Validates Clerk environment variables for Vercel deployments without exposing secret values.
  */
-export function validateClerkVercelEnv(
-  env: Record<string, string | undefined> = process.env
-): void {
+export function validateClerkVercelEnv(env?: Record<string, string | undefined>): void {
   if (!isVercelHostedEnv(env)) return;
 
-  const pk = env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?.trim();
+  const pk = env
+    ? env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?.trim()
+    : process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?.trim();
   if (isPlaceholder(pk) || !pk?.startsWith("pk_")) {
     throw new Error("Missing or invalid NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY for Vercel deployment.");
   }
 
   if (typeof window === "undefined") {
-    const sk = env.CLERK_SECRET_KEY?.trim();
+    const sk = env ? env.CLERK_SECRET_KEY?.trim() : process.env.CLERK_SECRET_KEY?.trim();
     if (isPlaceholder(sk) || !sk?.startsWith("sk_")) {
       throw new Error("Missing or invalid CLERK_SECRET_KEY for Vercel server runtime.");
     }
