@@ -56,8 +56,8 @@ export class GeminiEmbeddingProvider implements EmbeddingProvider {
       ""
     );
     this.timeoutMs = config.timeoutMs ?? 30_000;
-    this.maxRetries = config.maxRetries ?? 3;
-    this.retryBaseDelayMs = config.retryBaseDelayMs ?? 500;
+    this.maxRetries = config.maxRetries ?? 5;
+    this.retryBaseDelayMs = config.retryBaseDelayMs ?? 1200;
     this.fetchFn = config.fetchFn ?? fetch;
   }
 
@@ -119,7 +119,7 @@ export class GeminiEmbeddingProvider implements EmbeddingProvider {
           }
           const retryAfter = parseRetryAfterMs(res.headers.get("retry-after"));
           const backoff =
-            retryAfter ?? Math.min(15_000, this.retryBaseDelayMs * Math.pow(2, attempt));
+            retryAfter ?? Math.min(25_000, this.retryBaseDelayMs * Math.pow(2, attempt));
           lastError = err;
           await sleepWithAbort(backoff);
           continue;

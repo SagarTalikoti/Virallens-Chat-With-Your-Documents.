@@ -46,11 +46,11 @@ export function parseRetryAfterMs(headerValue: string | null): number | null {
   if (!headerValue) return null;
   const seconds = Number(headerValue);
   if (Number.isFinite(seconds) && seconds >= 0) {
-    return Math.min(15_000, Math.round(seconds * 1000));
+    return Math.min(30_000, Math.round(seconds * 1000));
   }
   const dateMs = Date.parse(headerValue);
   if (!Number.isNaN(dateMs)) {
-    return Math.min(15_000, Math.max(0, dateMs - Date.now()));
+    return Math.min(30_000, Math.max(0, dateMs - Date.now()));
   }
   return null;
 }

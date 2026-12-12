@@ -160,8 +160,8 @@ export class SpreadsheetExtractor implements FormatExtractor {
       const sheetRows: string[][] = [];
       sheet.eachRow({ includeEmpty: false }, (row) => {
         const values = row.values as ExcelJS.CellValue[];
-        // ExcelJS row.values is 1-indexed (index 0 is empty)
-        const cells = values.slice(1).map(cellValueToString);
+        // ExcelJS row.values is 1-indexed and may be sparse when leading cells are empty
+        const cells = Array.from(values.slice(1), (v) => cellValueToString(v));
         sheetRows.push(cells);
       });
       units.push(...buildSheetUnits(sheet.name, sheetRows, warnings));

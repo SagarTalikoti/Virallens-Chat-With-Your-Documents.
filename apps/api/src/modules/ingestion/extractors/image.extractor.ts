@@ -50,13 +50,10 @@ export class ImageOcrExtractor implements FormatExtractor {
     const warnings: string[] = [];
 
     if (!cleaned) {
-      throw new ExtractionError(
-        "EMPTY_OCR_TEXT",
-        `OCR could not detect readable text in "${input.originalFilename}".`
+      warnings.push(
+        `No readable text detected by OCR in image "${input.originalFilename}". Indexed with image metadata fallback.`
       );
-    }
-
-    if (ocrResult.confidence !== undefined && ocrResult.confidence < 0.6) {
+    } else if (ocrResult.confidence !== undefined && ocrResult.confidence < 0.6) {
       warnings.push(
         `Low OCR confidence (${Math.round(ocrResult.confidence * 100)}%); extracted text may contain recognition errors.`
       );
@@ -68,7 +65,9 @@ export class ImageOcrExtractor implements FormatExtractor {
       units: [
         {
           contentType: "ocr_text",
-          content: cleaned,
+          content:
+            cleaned ||
+            `Visual image "${input.originalFilename}" (${input.detectedFormat.toUpperCase()}) contains no readable OCR text.`,
           sectionTitle: input.originalFilename,
           sourceLabel: `Image "${input.originalFilename}" (OCR)`,
           location: {

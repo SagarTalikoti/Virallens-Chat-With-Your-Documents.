@@ -73,12 +73,28 @@ async function main(): Promise<void> {
     },
     indexingRepo,
     indexingService,
+    onAfterExtraction: ocrProvider
+      ? async () => {
+          const rssMb = process.memoryUsage().rss / (1024 * 1024);
+          if (env.OCR_WORKER_IDLE_MS === 0 || rssMb >= 220) {
+            await ocrProvider.releaseIdle();
+          }
+        }
+      : undefined,
   });
 
   const deletionRepo = new DeletionRepository(pool);
   const deletionWorker = new DeletionWorkerService(deletionRepo, storage, logger);
 
-  await Promise.all([worker.recoverStaleJobs(300), deletionWorker.recoverStaleJobs(300)]);
+  // In supervised single-worker containers, shorter startup recovery catches jobs orphaned by recent OOM restarts
+  const startupStaleSeconds = process.env.VIRALLENS_SUPERVISED === "1" ? 45 : 300;
+  await Promise.all([
+    worker.recoverStaleJobs(startupStaleSeconds),
+    deletionWorker.recoverStaleJobs(startupStaleSeconds),
+  ]);
+
+  let lastStaleSweepAt = Date.now();
+  const STALE_SWEEP_INTERVAL_MS = 60_000;
 
   logger.info(
     {
@@ -102,6 +118,12 @@ async function main(): Promise<void> {
     maxIntervalMs: env.WORKER_MAX_IDLE_POLL_MS,
     concurrency: env.WORKER_CONCURRENCY,
     onPoll: async () => {
+      const now = Date.now();
+      if (now - lastStaleSweepAt >= STALE_SWEEP_INTERVAL_MS) {
+        lastStaleSweepAt = now;
+        await Promise.all([worker.recoverStaleJobs(180), deletionWorker.recoverStaleJobs(180)]);
+      }
+
       // Process cleanup deletions first so quarantined files are removed promptly
       const deleted = await deletionWorker.processNextJob();
       if (deleted) {

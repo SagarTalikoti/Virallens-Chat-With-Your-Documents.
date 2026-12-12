@@ -162,13 +162,27 @@ export class DocumentIndexingService {
       return vectors;
     };
 
-    // Process up to 2 embedding batches concurrently while keeping DB persistence ordered
+    // Process up to 2 embedding batches concurrently while persisting every succeeded batch even if its sibling fails
     for (let i = 0; i < batches.length; i += 2) {
       const pair = batches.slice(i, i + 2);
-      const vectorResults = await Promise.all(pair.map((b) => embedBatch(b)));
+      const settled = await Promise.allSettled(pair.map((b) => embedBatch(b)));
+      let firstError: Error | null = null;
+
       for (let j = 0; j < pair.length; j++) {
+        const outcome = settled[j]!;
+        if (outcome.status === "rejected") {
+          if (firstError === null) {
+            firstError =
+              outcome.reason instanceof Error
+                ? outcome.reason
+                : new IndexingStageError("INDEXING_FAILED", String(outcome.reason), {
+                    retryable: true,
+                  });
+          }
+          continue;
+        }
         const batch = pair[j]!;
-        const vectors = vectorResults[j]!;
+        const vectors = outcome.value;
         await this.repo.saveBatchEmbeddingsSuccess({
           userId: input.userId,
           versionId: input.versionId,
@@ -181,6 +195,10 @@ export class DocumentIndexingService {
           dimensions: embeddingMeta.dimensions,
         });
         embeddedNow += batch.length;
+      }
+
+      if (firstError !== null) {
+        throw firstError;
       }
     }
 
